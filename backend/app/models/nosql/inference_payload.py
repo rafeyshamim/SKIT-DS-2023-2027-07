@@ -1,70 +1,180 @@
-"""Pydantic NoSQL document models for rich 3D volumetric inference payloads."""
+"""Pydantic NoSQL document models for rich 3D volumetric inference payloads.
 
-from typing import List, Dict, Any, Optional
-from pydantic import BaseModel, ConfigDict, Field
+Defines the structured MongoDB document schema stored in the `inference_payloads`
+collection, including 3D spatial bounding boxes, voxel/millimeter centroids,
+detected pulmonary nodules, per-slice axial abnormality scores, and volumetric
+lung quantification metrics.
+"""
+
+import math
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class BoundingBox3D(BaseModel):
-    """3D bounding box bounds in voxel coordinate space."""
-    z_min: int = Field(..., description="Minimum axial slice index")
-    z_max: int = Field(..., description="Maximum axial slice index")
-    y_min: int = Field(..., description="Minimum coronal height index")
-    y_max: int = Field(..., description="Maximum coronal height index")
-    x_min: int = Field(..., description="Minimum sagittal width index")
-    x_max: int = Field(..., description="Maximum sagittal width index")
+    """3D bounding box bounds in discrete voxel coordinate space."""
+
+    z_min: int = Field(..., ge=0, description="Minimum axial slice index (depth).")
+    z_max: int = Field(..., ge=0, description="Maximum axial slice index (depth).")
+    y_min: int = Field(..., ge=0, description="Minimum coronal height index.")
+    y_max: int = Field(..., ge=0, description="Maximum coronal height index.")
+    x_min: int = Field(..., ge=0, description="Minimum sagittal width index.")
+    x_max: int = Field(..., ge=0, description="Maximum sagittal width index.")
+
+    @model_validator(mode="after")
+    def validate_bounds_order(self) -> "BoundingBox3D":
+        """Ensure each axis upper bound is greater than or equal to its lower bound."""
+        if self.z_max < self.z_min:
+            raise ValueError(f"z_max ({self.z_max}) must be >= z_min ({self.z_min})")
+        if self.y_max < self.y_min:
+            raise ValueError(f"y_max ({self.y_max}) must be >= y_min ({self.y_min})")
+        if self.x_max < self.x_min:
+            raise ValueError(f"x_max ({self.x_max}) must be >= x_min ({self.x_min})")
+        return self
 
 
 class Centroid(BaseModel):
     """3D coordinate centroid in voxel or physical millimeter space."""
-    z: float = Field(..., description="Z-axis coordinate (depth / slice)")
-    y: float = Field(..., description="Y-axis coordinate (height / coronal)")
-    x: float = Field(..., description="X-axis coordinate (width / sagittal)")
+
+    z: float = Field(..., description="Z-axis coordinate (depth / axial slice).")
+    y: float = Field(..., description="Y-axis coordinate (height / coronal).")
+    x: float = Field(..., description="X-axis coordinate (width / sagittal).")
+
+    @field_validator("z", "y", "x")
+    @classmethod
+    def validate_finite(cls, value: float) -> float:
+        """Reject NaN or infinite coordinate values."""
+        if not math.isfinite(value):
+            raise ValueError("Centroid coordinates must be finite numbers.")
+        return value
 
 
 class LesionDetection(BaseModel):
-    """Detected focal pulmonary nodule or lesion with spatial 3D metrics."""
-    lesion_id: str
-    nodule_type: str = "Solid Pulmonary Nodule"
-    centroid_voxel: Centroid
-    centroid_mm: Centroid
-    bounding_box_3d: BoundingBox3D
-    volume_mm3: float
-    malignancy_score: float
-    calcification_pattern: Optional[str] = "Non-calcified"
-    spiculation_score: Optional[float] = 0.85
-    lobulation_score: Optional[float] = 0.72
+    """Detected focal pulmonary nodule or lesion with 3D spatial metrics."""
+
+    lesion_id: str = Field(..., min_length=1, description="Unique lesion identifier within the run.")
+    nodule_type: str = Field(
+        "Solid Pulmonary Nodule",
+        min_length=1,
+        description="Morphological nodule classification.",
+    )
+    centroid_voxel: Centroid = Field(..., description="3D center in voxel index coordinates.")
+    centroid_mm: Centroid = Field(..., description="3D center in physical millimeter space.")
+    bounding_box_3d: BoundingBox3D = Field(..., description="3D enclosing voxel bounding box.")
+    volume_mm3: float = Field(..., ge=0.0, description="Estimated 3D lesion volume in mm³.")
+    malignancy_score: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description="Predicted malignancy probability (0.0 to 1.0).",
+    )
+    calcification_pattern: Optional[str] = Field(
+        "Non-calcified",
+        description="Radiographic calcification pattern descriptor.",
+    )
+    spiculation_score: Optional[float] = Field(
+        0.85,
+        ge=0.0,
+        le=1.0,
+        description="Margin spiculation index (0.0 to 1.0).",
+    )
+    lobulation_score: Optional[float] = Field(
+        0.72,
+        ge=0.0,
+        le=1.0,
+        description="Contour lobulation index (0.0 to 1.0).",
+    )
 
 
 class InferencePayloadDocument(BaseModel):
-    """Full MongoDB document payload for an inference run."""
-    id: Optional[str] = Field(None, alias="_id")
-    inference_run_id: int
-    scan_id: int
-    model_name: str = "MedNet-3D-CNN"
-    model_version: str = "v1.2.0"
-    
-    # Class probabilities
-    class_probabilities: Dict[str, float] = Field(
-        default_factory=lambda: {
-            "Normal / No Finding": 0.04,
-            "Benign Nodule": 0.11,
-            "Malignant Suspicion": 0.85
-        }
-    )
-    
-    # Detected 3D lesions with spatial coordinates
-    lesion_detections: List[LesionDetection] = Field(default_factory=list)
-    
-    # Per-slice abnormality heatmap scores (for axial slice scrolling)
-    slice_abnormality_scores: List[float] = Field(default_factory=list)
-    
-    # Volumetric quantification
-    total_lung_volume_cm3: float = 3450.0
-    total_lesion_volume_mm3: float = 840.5
-    lung_involvement_percentage: float = 0.024
-    
-    # 3D CAM / Attention peaks
-    saliency_peak_voxels: List[List[int]] = Field(default_factory=list)
-    metadata: Dict[str, Any] = Field(default_factory=dict)
+    """Full MongoDB document schema for the `inference_payloads` collection."""
 
-    model_config = ConfigDict(populate_by_name=True)
+    id: Optional[str] = Field(None, alias="_id", description="MongoDB ObjectId string.")
+    inference_run_id: int = Field(..., ge=0, description="Foreign reference to SQL inference_runs.id.")
+    scan_id: int = Field(..., ge=0, description="Foreign reference to SQL ct_scans.id.")
+    model_name: str = Field("MedNet-3D-CNN", min_length=1, description="3D CNN model identifier.")
+    model_version: str = Field("v1.2.0", min_length=1, description="Model checkpoint version.")
+
+    # Full multi-class softmax probability distribution
+    class_probabilities: Dict[str, float] = Field(
+        default_factory=dict,
+        description="Mapping of diagnostic class labels to normalized probabilities (0.0 to 1.0).",
+    )
+
+    # Detected 3D lesions with spatial coordinates
+    lesion_detections: List[LesionDetection] = Field(
+        default_factory=list,
+        description="List of localized 3D pulmonary nodules and morphological attributes.",
+    )
+
+    # Per-slice abnormality heatmap scores (for axial slice scrolling)
+    slice_abnormality_scores: List[float] = Field(
+        default_factory=list,
+        description="Normalized abnormality scores ordered along the axial depth axis.",
+    )
+
+    # Volumetric quantification
+    total_lung_volume_cm3: float = Field(
+        3420.0,
+        ge=0.0,
+        description="Total segmented lung parenchymal volume in cm³.",
+    )
+    total_lesion_volume_mm3: float = Field(
+        0.0,
+        ge=0.0,
+        description="Total combined volume of detected lesions in mm³.",
+    )
+    lung_involvement_percentage: float = Field(
+        0.0,
+        ge=0.0,
+        le=100.0,
+        description="Percentage of total lung volume occupied by detected lesions.",
+    )
+
+    # 3D Grad-CAM / Attention saliency peaks
+    saliency_peak_voxels: List[List[int]] = Field(
+        default_factory=list,
+        description="Top [z, y, x] voxel coordinates of 3D Grad-CAM peak activation.",
+    )
+    metadata: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="Execution diagnostics, tensor shape, and applied thresholds.",
+    )
+
+    @field_validator("class_probabilities")
+    @classmethod
+    def validate_class_probabilities(cls, value: Dict[str, float]) -> Dict[str, float]:
+        """Ensure all class probability scores lie within [0.0, 1.0]."""
+        for label, prob in value.items():
+            if not (0.0 <= prob <= 1.0):
+                raise ValueError(f"Probability for '{label}' must be between 0.0 and 1.0, got {prob}.")
+        return value
+
+    @field_validator("slice_abnormality_scores")
+    @classmethod
+    def validate_slice_scores(cls, scores: List[float]) -> List[float]:
+        """Ensure per-slice abnormality scores lie within [0.0, 1.0]."""
+        for idx, score in enumerate(scores):
+            if not (0.0 <= score <= 1.0):
+                raise ValueError(f"Slice score at index {idx} must be between 0.0 and 1.0, got {score}.")
+        return scores
+
+    model_config = ConfigDict(
+        populate_by_name=True,
+        json_schema_extra={
+            "example": {
+                "inference_run_id": 12,
+                "scan_id": 4,
+                "model_name": "MedNet-3D-CNN",
+                "model_version": "v1.2.0",
+                "class_probabilities": {
+                    "Normal / No Nodule": 0.03,
+                    "Benign Pulmonary Nodule": 0.12,
+                    "Malignant Suspicion": 0.85,
+                },
+                "total_lung_volume_cm3": 3420.0,
+                "total_lesion_volume_mm3": 142.5,
+                "lung_involvement_percentage": 0.0042,
+            }
+        },
+    )
