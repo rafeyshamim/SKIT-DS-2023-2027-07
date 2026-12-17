@@ -1,33 +1,37 @@
 """Pydantic Data Transfer Objects (DTOs) for AI Model Inference.
 
-Validates input parameters for triggering 3D CNN inference runs and
-serializes output prediction results, volumetric metrics, and slice heatmaps.
+Validates incoming API request parameters for triggering 3D CNN inference runs
+and serializes structured prediction results, volumetric metrics, and 2D
+axial slice Grad-CAM heatmap matrices returned to clients.
 """
 
 import datetime
-from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.core.config import settings
 from app.models.nosql.inference_payload import LesionDetection
 
 
 class InferenceTriggerRequest(BaseModel):
-    """Payload to trigger 3D CNN deep learning inference on a preprocessed scan."""
+    """Request payload to trigger 3D CNN inference on a preprocessed CT scan."""
+
     confidence_threshold: float = Field(
-        0.5,
+        default=settings.DEFAULT_CONFIDENCE_THRESHOLD,
         ge=0.0,
         le=1.0,
-        description="Minimum confidence threshold for pulmonary nodule reporting."
+        description="Minimum confidence threshold (0.0 to 1.0) for pulmonary nodule reporting.",
     )
     run_gradcam_saliency: bool = Field(
-        True,
-        description="Whether to compute 3D Grad-CAM attention/saliency maps."
+        default=True,
+        description="Whether to compute 3D Grad-CAM attention/saliency maps.",
     )
 
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
                 "confidence_threshold": 0.45,
-                "run_gradcam_saliency": True
+                "run_gradcam_saliency": True,
             }
         }
     )
@@ -35,86 +39,182 @@ class InferenceTriggerRequest(BaseModel):
 
 class InferenceTriggerResponse(BaseModel):
     """Immediate acknowledgement upon queuing or starting an inference run."""
-    inference_run_id: int = Field(..., description="Unique database ID of the inference run.")
-    scan_id: int = Field(..., description="ID of the CT scan processed.")
+
+    inference_run_id: int = Field(..., ge=1, description="Unique database ID of the inference run.")
+    scan_id: int = Field(..., ge=1, description="ID of the CT scan being processed.")
     status: str = Field(..., description="Execution status (e.g. RUNNING, QUEUED).")
     message: str = Field(..., description="Operational status message.")
-    started_at: datetime.datetime = Field(..., description="Timestamp when execution began.")
+    started_at: datetime.datetime = Field(..., description="UTC timestamp when execution began.")
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 class VolumetricMetrics(BaseModel):
-    """Quantified volumetric measurements of thoracic anatomy and lesions."""
-    total_lung_volume_cm3: float = Field(3420.0, description="Total segmented lung volume in cm³.")
-    total_lesion_volume_mm3: float = Field(0.0, description="Aggregate volume of detected nodules in mm³.")
-    lung_involvement_percentage: float = Field(0.0, description="Percentage of parenchymal volume affected.")
+    """Quantified volumetric measurements of thoracic anatomy and detected lesions."""
+
+    total_lung_volume_cm3: float = Field(
+        default=3420.0,
+        ge=0.0,
+        description="Total segmented lung volume in cm³.",
+    )
+    total_lesion_volume_mm3: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="Aggregate volume of detected pulmonary nodules in mm³.",
+    )
+    lung_involvement_percentage: float = Field(
+        default=0.0,
+        ge=0.0,
+        le=100.0,
+        description="Percentage of lung parenchymal volume affected.",
+    )
 
 
 class InferenceResultResponse(BaseModel):
-    """Complete prediction output, diagnostic classifications, and localization."""
-    id: int = Field(..., description="Inference run primary key.")
-    scan_id: int = Field(..., description="Associated CT Scan ID.")
-    patient_id: int = Field(..., description="Associated Patient ID.")
-    model_name: str = Field(..., description="Neural network architecture identifier.")
-    model_version: str = Field(..., description="Model release version.")
-    status: str = Field(..., description="Terminal run status (COMPLETED, FAILED).")
-    
+    """Complete prediction output, diagnostic classifications, and 3D lesion localization."""
+
+    id: int = Field(..., ge=1, description="Inference run primary key.")
+    scan_id: int = Field(..., ge=1, description="Associated CT Scan ID.")
+    patient_id: int = Field(..., ge=0, description="Associated Patient ID.")
+    model_name: str = Field(..., min_length=1, description="Neural network architecture identifier.")
+    model_version: str = Field(..., min_length=1, description="Model release version.")
+    status: str = Field(..., description="Run execution status (QUEUED, RUNNING, COMPLETED, FAILED).")
+
     primary_prediction: Optional[str] = Field(None, description="Primary diagnostic classification.")
-    confidence_score: Optional[float] = Field(None, description="Primary classification confidence (0.0 to 1.0).")
-    risk_level: Optional[str] = Field(None, description="Risk categorization (LOW, MODERATE, HIGH, CRITICAL).")
-    processing_time_ms: Optional[float] = Field(None, description="Inference execution duration in milliseconds.")
-    
+    confidence_score: Optional[float] = Field(
+        None,
+        ge=0.0,
+        le=1.0,
+        description="Primary classification confidence score (0.0 to 1.0).",
+    )
+    risk_level: Optional[str] = Field(
+        None,
+        description="Clinical risk categorization (LOW, MODERATE, HIGH, CRITICAL).",
+    )
+    processing_time_ms: Optional[float] = Field(
+        None,
+        ge=0.0,
+        description="Inference execution duration in milliseconds.",
+    )
+
     class_probabilities: Dict[str, float] = Field(
         default_factory=dict,
-        description="Normalized softmax probability distribution across diagnostic classes."
+        description="Normalized softmax probability distribution across diagnostic classes.",
     )
-    lesions_detected_count: int = Field(0, description="Number of suspicious focal lesions detected.")
+    lesions_detected_count: int = Field(
+        default=0,
+        ge=0,
+        description="Total number of suspicious focal lesions detected.",
+    )
     lesions: List[LesionDetection] = Field(
         default_factory=list,
-        description="List of detected 3D pulmonary lesions with spatial coordinates."
+        description="List of detected 3D pulmonary lesions with spatial coordinates.",
     )
     slice_abnormality_scores: List[float] = Field(
         default_factory=list,
-        description="Per-slice axial abnormality scores for interactive DICOM scrubber."
+        description="Per-slice axial abnormality scores (0.0 to 1.0) for interactive DICOM scrubber.",
     )
-    volumetric_metrics: Dict[str, Any] = Field(
-        default_factory=dict,
-        description="Quantified lung and nodule volumetric metrics."
+    volumetric_metrics: VolumetricMetrics = Field(
+        default_factory=VolumetricMetrics,
+        description="Quantified lung and nodule volumetric metrics.",
     )
-    started_at: datetime.datetime = Field(..., description="Timestamp when execution started.")
-    completed_at: Optional[datetime.datetime] = Field(None, description="Timestamp when execution completed.")
+    started_at: datetime.datetime = Field(..., description="UTC timestamp when execution started.")
+    completed_at: Optional[datetime.datetime] = Field(
+        None,
+        description="UTC timestamp when execution completed.",
+    )
+
+    @field_validator("class_probabilities")
+    @classmethod
+    def validate_probabilities(cls, value: Dict[str, float]) -> Dict[str, float]:
+        """Validate that all class probabilities fall between 0.0 and 1.0."""
+        for label, prob in value.items():
+            if not (0.0 <= prob <= 1.0):
+                raise ValueError(f"Class probability for '{label}' must be between 0.0 and 1.0, got {prob}.")
+        return value
+
+    @field_validator("slice_abnormality_scores")
+    @classmethod
+    def validate_slice_scores(cls, scores: List[float]) -> List[float]:
+        """Validate that all per-slice abnormality scores fall between 0.0 and 1.0."""
+        for idx, score in enumerate(scores):
+            if not (0.0 <= score <= 1.0):
+                raise ValueError(f"Slice abnormality score at index {idx} must be between 0.0 and 1.0, got {score}.")
+        return scores
 
     model_config = ConfigDict(from_attributes=True)
 
 
 class InferenceRunSummaryResponse(BaseModel):
-    """Condensed summary of an inference run for list views."""
-    id: int
-    scan_id: int
-    model_name: str
-    model_version: str
-    status: str
-    primary_prediction: Optional[str] = None
-    confidence_score: Optional[float] = None
-    risk_level: Optional[str] = None
-    processing_time_ms: Optional[float] = None
-    started_at: datetime.datetime
-    completed_at: Optional[datetime.datetime] = None
+    """Condensed summary of an inference run for historical list views."""
+
+    id: int = Field(..., ge=1, description="Inference run primary key.")
+    scan_id: int = Field(..., ge=1, description="Associated CT Scan ID.")
+    model_name: str = Field(..., description="Neural network architecture identifier.")
+    model_version: str = Field(..., description="Model release version.")
+    status: str = Field(..., description="Execution status.")
+    primary_prediction: Optional[str] = Field(None, description="Primary diagnostic classification.")
+    confidence_score: Optional[float] = Field(None, ge=0.0, le=1.0, description="Confidence score (0.0 to 1.0).")
+    risk_level: Optional[str] = Field(None, description="Risk categorization.")
+    processing_time_ms: Optional[float] = Field(None, ge=0.0, description="Execution duration in milliseconds.")
+    started_at: datetime.datetime = Field(..., description="Execution start timestamp.")
+    completed_at: Optional[datetime.datetime] = Field(None, description="Execution completion timestamp.")
 
     model_config = ConfigDict(from_attributes=True)
 
 
 class HeatmapSliceResponse(BaseModel):
-    """2D axial slice attention heatmap and intersecting lesion indicators."""
-    scan_id: int = Field(..., description="ID of the CT scan.")
-    inference_run_id: int = Field(..., description="Associated inference run ID.")
-    slice_index: int = Field(..., description="0-indexed axial slice number.")
-    total_slices: int = Field(..., description="Total axial slices in volumetric scan.")
-    abnormality_score: float = Field(..., description="Model abnormality index for this specific slice.")
+    """2D axial slice Grad-CAM attention heatmap and intersecting lesion indicators."""
+
+    scan_id: int = Field(..., ge=1, description="ID of the CT scan.")
+    inference_run_id: int = Field(..., ge=1, description="Associated inference run ID.")
+    slice_index: int = Field(..., ge=0, description="0-indexed axial slice number.")
+    total_slices: int = Field(..., ge=1, description="Total axial slices in volumetric scan.")
+    abnormality_score: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description="Model abnormality index (0.0 to 1.0) for this specific slice.",
+    )
     lesions_on_slice: List[Dict[str, Any]] = Field(
         default_factory=list,
-        description="Lesions whose 3D bounding box intersects this axial slice."
+        description="Lesions whose 3D bounding box intersects this axial slice.",
     )
     normalized_heatmap_grid: List[List[float]] = Field(
         ...,
-        description="16x16 normalized Grad-CAM attention matrix for frontend rendering."
+        description="16x16 normalized Grad-CAM attention matrix (values in 0.0 to 1.0) for PACS rendering.",
     )
+
+    @field_validator("normalized_heatmap_grid")
+    @classmethod
+    def validate_heatmap_grid(cls, grid: List[List[float]]) -> List[List[float]]:
+        """Validate 16x16 normalized matrix dimensions and intensity bounds [0.0, 1.0]."""
+        if len(grid) != 16:
+            raise ValueError(f"normalized_heatmap_grid must have 16 rows, got {len(grid)}.")
+        for row_idx, row in enumerate(grid):
+            if len(row) != 16:
+                raise ValueError(
+                    f"normalized_heatmap_grid row {row_idx} must have 16 columns, got {len(row)}."
+                )
+            for col_idx, val in enumerate(row):
+                if not (0.0 <= val <= 1.0):
+                    raise ValueError(
+                        f"Heatmap intensity at ({row_idx}, {col_idx}) must be between 0.0 and 1.0, got {val}."
+                    )
+        return grid
+
+    @field_validator("slice_index")
+    @classmethod
+    def validate_slice_index_non_negative(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("slice_index must be non-negative.")
+        return value
+
+    @model_validator(mode="after")
+    def validate_slice_within_bounds(self) -> "HeatmapSliceResponse":
+        """Ensure slice_index falls within [0, total_slices)."""
+        if self.slice_index >= self.total_slices:
+            raise ValueError(
+                f"slice_index ({self.slice_index}) must be less than total_slices ({self.total_slices})."
+            )
+        return self

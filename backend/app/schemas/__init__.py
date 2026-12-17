@@ -13,8 +13,10 @@ from app.schemas.scan import (
 from app.schemas.inference import (
     InferenceTriggerRequest,
     InferenceTriggerResponse,
+    VolumetricMetrics,
     InferenceResultResponse,
-    HeatmapSliceResponse
+    InferenceRunSummaryResponse,
+    HeatmapSliceResponse,
 )
 from app.schemas.report import (
     ReportCreate,
@@ -34,7 +36,9 @@ __all__ = [
     "ScanListResponse",
     "InferenceTriggerRequest",
     "InferenceTriggerResponse",
+    "VolumetricMetrics",
     "InferenceResultResponse",
+    "InferenceRunSummaryResponse",
     "HeatmapSliceResponse",
     "ReportCreate",
     "ReportUpdate",
