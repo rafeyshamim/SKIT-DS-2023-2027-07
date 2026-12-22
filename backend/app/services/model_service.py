@@ -209,12 +209,29 @@ class ModelService:
         if cls._instance is None:
             cls._instance = super(ModelService, cls).__new__(cls)
             cls._instance.model = Model3DCNN()
+            cls._instance.is_warmed_up = False
+            cls._instance.warmup_duration_ms = None
         return cls._instance
 
     @property
     def is_loaded(self) -> bool:
         """Indicates whether the underlying 3D CNN model has been loaded and initialized."""
         return self.model.is_loaded
+
+    def warmup(self) -> float:
+        """Preloads weights (if needed) and runs a dry-run forward pass to warm runtime kernels."""
+        start_time = time.time()
+        if not self.model.is_loaded:
+            self.model._initialize_or_load_weights()
+
+        dummy_tensor = np.zeros(settings.TARGET_VOLUME_SHAPE, dtype=np.float32)
+        self.model.forward_inference(dummy_tensor)
+
+        duration_ms = round((time.time() - start_time) * 1000.0, 2)
+        self.is_warmed_up = True
+        self.warmup_duration_ms = duration_ms
+        logger.info(f"3D CNN model warmup pass completed in {duration_ms}ms.")
+        return duration_ms
 
     def run_inference_on_volume(
         self,
