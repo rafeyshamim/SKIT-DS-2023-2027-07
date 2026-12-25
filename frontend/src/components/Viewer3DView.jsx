@@ -10,7 +10,6 @@ import {
   Sparkles, 
   ArrowRight,
   Maximize2,
-  Crosshair,
   Sliders,
   Compass,
   Box,
@@ -46,7 +45,6 @@ export default function Viewer3DView({ currentScan, onNavigateToResults }) {
   const [zoom3D, setZoom3D] = useState(1.0);
   const [isDragging3D, setIsDragging3D] = useState(false);
   const [lastMousePos, setLastMousePos] = useState({ x: 0, y: 0 });
-  const [showBoundingBox, setShowBoundingBox] = useState(true);
 
   const canvas2DRef = useRef(null);
   const canvas3DRef = useRef(null);
@@ -247,35 +245,7 @@ export default function Viewer3DView({ currentScan, onNavigateToResults }) {
         ctx.fillRect(screenX, screenY, dotSize, dotSize);
       });
     }
-
-    // 3D Nodule Highlight Beacon
-    if (showBoundingBox) {
-      const noduleNorm = [-0.35, 0.05, 0.1]; // Right upper thoracic lobe
-      const x1 = noduleNorm[0] * cosY + noduleNorm[2] * sinY;
-      const z1 = -noduleNorm[0] * sinY + noduleNorm[2] * cosY;
-      const y1 = noduleNorm[1] * cosX - z1 * sinX;
-      const z2 = noduleNorm[1] * sinX + z1 * cosX;
-
-      const scrX = centerX + x1 * scale * ((z2 + 2.5) / 2.5);
-      const scrY = centerY + y1 * scale * ((z2 + 2.5) / 2.5);
-
-      // Pulsing target ring
-      ctx.strokeStyle = '#f43f5e';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(scrX, scrY, 14, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.fillStyle = '#f43f5e';
-      ctx.beginPath();
-      ctx.arc(scrX, scrY, 4, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.font = '10px monospace';
-      ctx.fillStyle = '#ff6b81';
-      ctx.fillText('SUSPECTED NODULE', scrX + 18, scrY + 4);
-    }
-  }, [meshPoints, rotX, rotY, zoom3D, showBoundingBox]);
+  }, [meshPoints, rotX, rotY, zoom3D]);
 
   // 3D Mouse Drag handlers
   const handleMouseDown = (e) => {
@@ -543,14 +513,6 @@ export default function Viewer3DView({ currentScan, onNavigateToResults }) {
                   </span>
                 </div>
 
-                <button
-                  className={`btn ${showBoundingBox ? 'btn-outline-primary' : 'btn-secondary'}`}
-                  style={{ padding: '0.3rem 0.65rem', fontSize: '0.75rem' }}
-                  onClick={() => setShowBoundingBox(!showBoundingBox)}
-                >
-                  <Crosshair size={12} />
-                  <span>Target Nodule</span>
-                </button>
               </div>
             </>
           )}

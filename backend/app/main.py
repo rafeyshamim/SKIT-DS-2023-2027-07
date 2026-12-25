@@ -46,11 +46,9 @@ async def lifespan(app: FastAPI):
 
     # 3. Preload weights and execute warmup inference pass on 3D CNN model
     try:
-        if not model_service.model.is_loaded:
-            model_service.model._initialize_or_load_weights()
         warmup_ms = model_service.warmup()
         logger.info(
-            f"3D CNN model '{settings.MODEL_NAME}' ({settings.MODEL_VERSION}) "
+            f"3D CNN model '{model_service.model.name}' ({model_service.model.version}) "
             f"loaded and warmed up in {warmup_ms}ms."
         )
     except Exception as exc:
@@ -70,10 +68,10 @@ app = FastAPI(
         "Features:\n"
         "- **DICOM / NIfTI Upload**: Multi-part chunked streaming with format validation\n"
         "- **3D Volume Reconstruction**: Hounsfield Unit (HU) conversion, lung tissue windowing, isotropic resampling\n"
-        "- **3D CNN Deep Learning Inference**: Volumetric lesion detection, 3D bounding boxes, malignancy scoring\n"
+        "- **3D CNN Deep Learning Inference**: Benign / malignant classification of a 28 mm nodule crop (no detection, not for medical use)\n"
         "- **Dual-Database Architecture**: PostgreSQL for ACID relational integrity (patients, scans, audit runs) "
         "and MongoDB for flexible volumetric DICOM metadata & slice heatmaps\n"
-        "- **Clinical Diagnostic Reports**: Automated Fleischner Society-aligned reporting with radiologist sign-off"
+        "- **Clinical Diagnostic Reports**: Automatic report texts from the computed values; a radiologist has to review them"
     ),
     version="1.0.0",
     docs_url="/docs",
