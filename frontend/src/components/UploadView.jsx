@@ -172,10 +172,10 @@ export default function UploadView({ onScanSelected, currentScan }) {
         <div className="demo-banner-content">
           <h3>
             <Sparkles size={18} color="#06b6d4" />
-            Evaluation Mode — High-Fidelity Thoracic CT Scan
+            Demo Mode — Synthetic Chest Volume
           </h3>
           <p>
-            Quick-load a pre-calibrated thoracic CT volume (32 axial slices with pulmonary parenchyma and lung nodule) for instant diagnosis and 3D visualization.
+            Load a computer-made chest volume with one artificial nodule to try the viewer and the analysis. It is not a patient scan.
           </p>
         </div>
         <button

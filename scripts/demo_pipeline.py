@@ -78,7 +78,7 @@ def run_pipeline_demo():
         print(f"  -> Confidence Score: {inf_data['confidence_score'] * 100:.2f}%")
         print(f"  -> Risk Level      : {inf_data['risk_level']}")
         print(f"  -> Processing Time : {inf_data['processing_time_ms']} ms")
-        print(f"  -> Lesions Found   : {inf_data['lesions_detected_count']}")
+        print(f"  -> Analysed region : {inf_data['analysed_region']['source']}")
 
         for idx, lesion in enumerate(inf_data["lesions"], 1):
             centroid = lesion["centroid_voxel"]
@@ -96,7 +96,7 @@ def run_pipeline_demo():
             json={
                 "scan_id": scan_id,
                 "inference_run_id": inf_data["id"],
-                "radiologist_name": "Dr. Elena Rostova, MD (Senior Thoracic Radiologist)"
+                "radiologist_name": "Not reviewed by a radiologist"
             }
         )
         report = rep_res.json()
