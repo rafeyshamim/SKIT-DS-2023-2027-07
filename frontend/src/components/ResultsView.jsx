@@ -310,7 +310,7 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
                   {confidencePct}%
                 </div>
                 <div style={{ fontSize: '0.75rem', color: isCritical ? '#e11d48' : 'var(--primary-hover)', fontWeight: 600 }}>
-                  {inferenceResult.decision_threshold != null ? `Malignant from ${Math.round(inferenceResult.decision_threshold * 100)}%` : 'Not a probability'}
+                  {inferenceResult.decision_threshold != null ? `Malignant if its score is ${Math.round(inferenceResult.decision_threshold * 100)}% or more` : 'Not a probability'}
                 </div>
               </div>
             </div>

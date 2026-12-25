@@ -23,7 +23,7 @@ flowchart TD
         ScanMgr["CT Scan Upload & Stream Service"]
         Reconstruct["3D Volumetric Reconstruction Engine"]
         InferenceEngine["3D CNN Inference Service (MedNet-3D)"]
-        ReportGen["Fleischner Diagnostic Report Generator"]
+        ReportGen["Report Text Generator"]
     end
 
     subgraph StorageLayer["Persistence & Storage Tier"]
