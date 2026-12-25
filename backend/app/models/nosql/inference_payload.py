@@ -54,7 +54,7 @@ class LesionDetection(BaseModel):
 
     lesion_id: str = Field(..., min_length=1, description="Unique lesion identifier within the run.")
     nodule_type: str = Field(
-        "Solid Pulmonary Nodule",
+        "Not classified",
         min_length=1,
         description="Morphological nodule classification.",
     )
@@ -69,20 +69,20 @@ class LesionDetection(BaseModel):
         description="Predicted malignancy probability (0.0 to 1.0).",
     )
     calcification_pattern: Optional[str] = Field(
-        "Non-calcified",
-        description="Radiographic calcification pattern descriptor.",
+        None,
+        description="Radiographic calcification pattern descriptor. None = not measured.",
     )
     spiculation_score: Optional[float] = Field(
-        0.85,
+        None,
         ge=0.0,
         le=1.0,
-        description="Margin spiculation index (0.0 to 1.0).",
+        description="Margin spiculation index (0.0 to 1.0). None = not measured.",
     )
     lobulation_score: Optional[float] = Field(
-        0.72,
+        None,
         ge=0.0,
         le=1.0,
-        description="Contour lobulation index (0.0 to 1.0).",
+        description="Contour lobulation index (0.0 to 1.0). None = not measured.",
     )
 
 
@@ -92,10 +92,10 @@ class InferencePayloadDocument(BaseModel):
     id: Optional[str] = Field(None, alias="_id", description="MongoDB ObjectId string.")
     inference_run_id: int = Field(..., ge=0, description="Foreign reference to SQL inference_runs.id.")
     scan_id: int = Field(..., ge=0, description="Foreign reference to SQL ct_scans.id.")
-    model_name: str = Field("MedNet-3D-CNN", min_length=1, description="3D CNN model identifier.")
-    model_version: str = Field("v1.2.0", min_length=1, description="Model checkpoint version.")
+    model_name: str = Field(..., min_length=1, description="3D CNN model identifier.")
+    model_version: str = Field(..., min_length=1, description="Model version from the metrics file.")
 
-    # Full multi-class softmax probability distribution
+    # Model scores for the two classes (Benign, Malignant)
     class_probabilities: Dict[str, float] = Field(
         default_factory=dict,
         description="Mapping of diagnostic class labels to normalized probabilities (0.0 to 1.0).",
@@ -104,31 +104,43 @@ class InferencePayloadDocument(BaseModel):
     # Detected 3D lesions with spatial coordinates
     lesion_detections: List[LesionDetection] = Field(
         default_factory=list,
-        description="List of localized 3D pulmonary nodules and morphological attributes.",
+        description="Detected nodules. Empty: the current model is a classifier, not a detector.",
     )
 
     # Per-slice abnormality heatmap scores (for axial slice scrolling)
     slice_abnormality_scores: List[float] = Field(
         default_factory=list,
-        description="Normalized abnormality scores ordered along the axial depth axis.",
+        description="Highest activation map value per slice of the display volume (relative, 0.0 to 1.0).",
     )
+    heatmap_grids: List[List[List[float]]] = Field(
+        default_factory=list,
+        description="Activation map on the display volume: one 16x16 grid per slice (0.0 to 1.0).",
+    )
+    decision_threshold: Optional[float] = Field(
+        None, description="Malignant score from which the prediction is 'Malignant'."
+    )
+    analysed_region: Optional[Dict[str, Any]] = Field(
+        None, description="Which part of the volume was given to the model."
+    )
+    is_synthetic_input: bool = Field(False, description="True if the volume is a computer-made demo volume.")
+    warnings: List[str] = Field(default_factory=list, description="Limits of this result, in plain words.")
 
     # Volumetric quantification
-    total_lung_volume_cm3: float = Field(
-        3420.0,
+    total_lung_volume_cm3: Optional[float] = Field(
+        None,
         ge=0.0,
-        description="Total segmented lung parenchymal volume in cm³.",
+        description="Total segmented lung parenchymal volume in cm³. None = not measured.",
     )
-    total_lesion_volume_mm3: float = Field(
-        0.0,
+    total_lesion_volume_mm3: Optional[float] = Field(
+        None,
         ge=0.0,
-        description="Total combined volume of detected lesions in mm³.",
+        description="Total combined volume of detected lesions in mm³. None = not measured.",
     )
-    lung_involvement_percentage: float = Field(
-        0.0,
+    lung_involvement_percentage: Optional[float] = Field(
+        None,
         ge=0.0,
         le=100.0,
-        description="Percentage of total lung volume occupied by detected lesions.",
+        description="Percentage of total lung volume occupied by detected lesions. None = not measured.",
     )
 
     # 3D Grad-CAM / Attention saliency peaks
@@ -165,16 +177,9 @@ class InferencePayloadDocument(BaseModel):
             "example": {
                 "inference_run_id": 12,
                 "scan_id": 4,
-                "model_name": "MedNet-3D-CNN",
-                "model_version": "v1.2.0",
-                "class_probabilities": {
-                    "Normal / No Nodule": 0.03,
-                    "Benign Pulmonary Nodule": 0.12,
-                    "Malignant Suspicion": 0.85,
-                },
-                "total_lung_volume_cm3": 3420.0,
-                "total_lesion_volume_mm3": 142.5,
-                "lung_involvement_percentage": 0.0042,
+                "model_name": "NoduleCNN3D",
+                "model_version": "v2.0.0",
+                "class_probabilities": {"Benign": 0.2, "Malignant": 0.8},
             }
         },
     )

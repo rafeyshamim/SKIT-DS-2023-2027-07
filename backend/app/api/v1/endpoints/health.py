@@ -6,6 +6,8 @@ Provides operational health diagnostics at `/api/v1/health`, verifying:
 - 3D CNN model memory load state (`model_service.model.is_loaded`) and warmup readiness
 """
 
+import os
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -13,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.db.mongo import get_mongo
 from app.db.session import get_db
-from app.services.model_service import model_service
+from app.services.model_service import MODEL_SCOPE, model_service
 
 router = APIRouter()
 
@@ -48,13 +50,17 @@ def check_health(db: Session = Depends(get_db)):
             "nosql_mongo": mongo_status,
         },
         "ml_inference": {
-            "model_name": settings.MODEL_NAME,
-            "model_version": settings.MODEL_VERSION,
+            "model_name": model_service.model.name,
+            "model_version": model_service.model.version,
             "device": settings.MODEL_DEVICE,
             "is_loaded": model_loaded,
             "is_warmed_up": model_warmed_up,
             "warmup_duration_ms": getattr(model_service, "warmup_duration_ms", None),
-            "weights_source": model_service.model.weights_path or "built-in calibrated weights",
-            "target_tensor_shape": list(settings.TARGET_VOLUME_SHAPE),
+            "weights_source": os.path.basename(model_service.model.weights_path) if model_loaded else None,
+            "error": model_service.model.load_error,
+            "classes": model_service.model.classes,
+            "test_metrics": model_service.model.info.get("test"),
+            "scope": MODEL_SCOPE,
+            "target_tensor_shape": [1, 28, 28, 28],
         },
     }

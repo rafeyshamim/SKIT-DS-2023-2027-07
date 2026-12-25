@@ -2,15 +2,15 @@ from typing import Optional, Dict, Any
 from app.models.sql.scan import CTScan
 from app.models.sql.patient import Patient
 from app.models.sql.inference import InferenceRun
-from app.models.nosql.inference_payload import InferencePayloadDocument
+from app.services.model_service import PLACEHOLDER_MODEL_VERSION
 
 
 class ReportService:
     """
     Automated Diagnostic Clinical Report Generator.
     Synthesizes patient demographic information, imaging acquisition details,
-    and 3D CNN inference outputs (lesion size, location, risk stratification)
-    into structured clinical radiological documentation adhering to Fleischner Society guidelines.
+    and the output of the 3D CNN into a structured text. It contains only values that were
+    really computed; everything else is listed as "not measured".
     """
 
     @staticmethod
@@ -23,9 +23,8 @@ class ReportService:
     ) -> Dict[str, str]:
         
         technique = (
-            f"Helical high-resolution volumetric MDCT of the thorax performed with 120 kVp, "
-            f"automated tube current modulation, and slice thickness of {scan.slice_thickness_mm or 1.25} mm. "
-            f"Multiplanar coronal and sagittal reformations with volumetric 3D lung windowing were evaluated."
+            "Uploaded chest CT volume. A 28 x 28 x 28 mm crop with 1 mm voxels was given to a 3D CNN. "
+            "Scanner settings are not read from the file."
         )
 
         clinical_history = (
@@ -33,55 +32,46 @@ class ReportService:
             f"Patient {patient.full_name}, age evaluated for chest symptoms or lung nodule screening."
         )
 
-        if inference_run and inference_run.primary_prediction:
+        if inference_run and inference_run.model_version == PLACEHOLDER_MODEL_VERSION:
+            findings = (
+                "The stored inference run was made before a trained model was available. "
+                "Its values are placeholders and are not used in this report."
+            )
+            impression = "No model result. Please run the inference again."
+            recommendations = "Run the inference again, then create a new report."
+        elif inference_run and inference_run.primary_prediction:
+            doc = inference_doc or {}
             pred = inference_run.primary_prediction
-            conf = f"{inference_run.confidence_score * 100:.1f}%" if inference_run.confidence_score else "N/A"
-            risk = inference_run.risk_level or "EVALUATION REQUIRED"
+            malignant = (doc.get("class_probabilities") or {}).get("Malignant")
+            threshold = doc.get("decision_threshold")
+            score_text = f"malignant score {malignant:.2f}" if malignant is not None else "score not stored"
+            if threshold is not None:
+                score_text += f", decision threshold {threshold:.2f}"
 
-            # Check if lesions exist in payload
-            lesions = []
-            if inference_doc and "lesion_detections" in inference_doc:
-                lesions = inference_doc["lesion_detections"]
-
-            if lesions:
-                lesion_details = []
-                for idx, l in enumerate(lesions, 1):
-                    vol = l.get("volume_mm3", 0.0)
-                    centroid = l.get("centroid_voxel", {})
-                    score = l.get("malignancy_score", 0.0)
-                    nod_type = l.get("nodule_type", "Solid nodule")
-                    lesion_details.append(
-                        f"  - Nodule #{idx}: {nod_type} at voxel centroid (z={centroid.get('z')}, "
-                        f"y={centroid.get('y')}, x={centroid.get('x')}). Estimated 3D volume: {vol:.2f} mm^3. "
-                        f"Malignancy suspicion index: {score:.2f}."
-                    )
-                lesions_text = "\n".join(lesion_details)
-                findings = (
-                    f"1. LUNGS AND AIRWAYS:\n"
-                    f"   The 3D CNN deep learning analysis identified {len(lesions)} focal pulmonary lesion(s):\n"
-                    f"{lesions_text}\n"
-                    f"   Associated spiculation and marginal irregularities detected on high-attenuation segment.\n"
-                    f"2. PLEURA: No pleural effusion or pneumothorax identified.\n"
-                    f"3. MEDIASTINUM & HILA: Heart size within normal limits. No obvious gross mediastinal lymphadenopathy."
-                )
-                impression = (
-                    f"1. {pred.upper()} (Model Confidence: {conf}, Risk Category: {risk}).\n"
-                    f"2. Suspect focal lesion exhibiting imaging features requiring urgent multidisciplinary review."
-                )
-                recommendations = (
-                    f"Per Fleischner Society Guidelines for pulmonary nodules:\n"
-                    f"- Recommend dedicated contrast-enhanced chest CT or 18F-FDG PET/CT scan to assess metabolic activity.\n"
-                    f"- Consider pulmonology consultation and tissue biopsy or follow-up CT surveillance within 3-6 months."
-                )
-            else:
-                findings = (
-                    f"1. LUNGS AND AIRWAYS: Lungs are well-aerated without focal airspace consolidation, "
-                    f"spiculated mass, or suspicious pulmonary nodules.\n"
-                    f"2. PLEURA: Clear without pleural thickening or effusion.\n"
-                    f"3. MEDIASTINUM: Unremarkable mediastinal and hilar contours."
-                )
-                impression = f"No acute cardiopulmonary disease. {pred} (Confidence: {conf})."
-                recommendations = "Routine screening as clinically indicated. No urgent imaging follow-up required."
+            centre = (doc.get("analysed_region") or {}).get("center_voxel")
+            region_text = (
+                f"28 x 28 x 28 mm around voxel z={centre['z']:g}, y={centre['y']:g}, x={centre['x']:g}"
+                if centre else "not stored"
+            )
+            findings = (
+                f"1. AUTOMATIC ANALYSIS: One crop was classified by {inference_run.model_name} "
+                f"{inference_run.model_version}: {pred} ({score_text}).\n"
+                f"2. ANALYSED REGION: {region_text}. The rest of the scan was not analysed.\n"
+                f"3. NOT MEASURED: number of nodules, nodule volume, lung volume, spiculation, calcification, "
+                f"pleura, mediastinum. The software has no method for these."
+            )
+            notes = doc.get("warnings") or []
+            if notes:
+                findings += "\n4. NOTES:\n" + "\n".join(f"   - {note}" for note in notes)
+            impression = (
+                f"Model output for the analysed crop: {pred} ({score_text}). "
+                f"This is not a diagnosis. A radiologist has to review the images."
+            )
+            recommendations = (
+                "The software gives no treatment or follow-up advice. For the follow-up of lung nodules, a "
+                "clinician can use the Fleischner Society guidelines, which need the measured nodule size "
+                "and the risk factors of the patient."
+            )
         else:
             findings = "Awaiting automated 3D CNN inference execution."
             impression = "Preliminary report pending volumetric deep learning analysis."
