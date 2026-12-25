@@ -2,7 +2,7 @@
 
 ## 1. Executive Architecture Overview
 
-MedVision is an enterprise-grade medical AI backend designed for volumetric 3D Computed Tomography (CT) scan analysis, lesion localization, and automated clinical reporting.
+MedVision is an academic medical AI backend for 3D Computed Tomography (CT) volumes: reconstruction, benign / malignant classification of one nodule crop, and automatic report texts. It is not for medical use.
 
 ```mermaid
 flowchart TD
@@ -116,17 +116,17 @@ sequenceDiagram
 
     Clinician->>API: 3. POST /api/v1/inference/scans/{id}/predict
     API->>PG: Insert InferenceRun (Status: RUNNING)
-    API->>Model: Run 3D CNN forward pass on volume tensor (1, 1, 32, 64, 64)
-    Model->>Model: Compute 3D Convolutions, Softmax, 3D Grad-CAM
-    Model-->>API: Class Probs, 3D Bounding Boxes, Slice Scores
-    API->>Mongo: Store InferencePayloadDocument (Coordinates, Heatmaps)
+    API->>Model: Classify one nodule crop (1, 1, 28, 28, 28)
+    Model->>Model: 3D convolutions, sigmoid score, class activation map
+    Model-->>API: Scores for both classes, activation map
+    API->>Mongo: Store InferencePayloadDocument (Analysed region, heatmaps)
     API->>PG: Update InferenceRun (Status: COMPLETED, Confidence, Risk Level)
-    API-->>Clinician: 200 OK (Prediction, Lesions, Volumetric Metrics)
+    API-->>Clinician: 200 OK (Prediction, analysed region, warnings)
 
     Clinician->>API: 4. POST /api/v1/reports/generate
     API->>PG: Fetch Patient, Scan, and InferenceRun
-    API->>Mongo: Fetch 3D Lesion Details
-    API->>API: Format Fleischner Society clinical findings & recommendations
+    API->>Mongo: Fetch inference document
+    API->>API: Write the report text from computed values
     API->>PG: Save Clinical Report (Status: FINALIZED)
     API-->>Clinician: 201 Created (Diagnostic Report)
 ```
@@ -144,16 +144,15 @@ CT scans contain a wide dynamic range $(-1024 \text{ to } +3000\text{ HU})$. For
 $$\text{Lower} = L - \frac{W}{2} = -1350\text{ HU}, \quad \text{Upper} = L + \frac{W}{2} = +150\text{ HU}$$
 $$\text{HU}_{\text{norm}} = \frac{\text{clip}(\text{HU}, \text{Lower}, \text{Upper}) - \text{Lower}}{\text{Upper} - \text{Lower}} \in [0.0, 1.0]$$
 
-### C. Standardized Volumetric Resampling
-Scans are resampled to uniform tensor dimensions:
+### C. Preview Volume for the Viewer
+For the viewer (not for the model), scans are resampled to uniform tensor dimensions:
 $$\mathbf{T} \in \mathbb{R}^{B \times C \times D \times H \times W} = (1, 1, 32, 64, 64)$$
 
-### D. 3D CNN Architecture
-- **Volumetric Convolutions**: $3 \times 3 \times 3$ 3D spatial filters capturing inter-slice continuity along the depth axis.
-- **3D Batch Normalization & LeakyReLU**: Feature stability and non-linearity.
-- **Global Average Pooling**: Dimensionality reduction preserving spatial invariant features.
-- **Dense Softmax Classifier**: Outputs probabilities across classes:
-  1. Normal / No Nodule
-  2. Benign Pulmonary Nodule
-  3. Malignant Suspicion
-- **3D Grad-CAM Localization**: Computes gradient activation maps to delineate 3D bounding boxes and calculate millimeter lesion volumes.
+### D. Model Input
+A cube of 28 x 28 x 28 mm around the nodule position is cut from the original volume, resampled to 1 mm voxels, clipped to -1024...400 HU and scaled to 0...1. The code is in `backend/app/ml/nodule_preprocessing.py` and is shared with the training script.
+
+### E. 3D CNN Architecture (`NoduleCNN3D`)
+- **Five convolution blocks** ($3 \times 3 \times 3$ filters, batch normalization, ReLU) with 16, 32, 32, 64 and 64 channels; two of them halve the resolution.
+- **Global average pooling** and **one linear layer** with a sigmoid: score for "Malignant". The class is decided with a threshold that was chosen on the validation split.
+- **Class activation map (CAM)**: shows which places of the crop raise the malignant score. It is not a detection and gives no bounding boxes or volumes.
+- Training: `scripts/train_nodule_model.py`. Measured results: see the README.

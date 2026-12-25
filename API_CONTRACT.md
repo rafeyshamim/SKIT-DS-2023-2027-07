@@ -21,10 +21,13 @@ Returns the runtime health of all dependent services and ML model readiness.
     "nosql_mongo": "CONNECTED"
   },
   "ml_inference": {
-    "model_name": "MedNet-3D-CNN",
-    "model_version": "v1.2.0",
+    "model_name": "NoduleCNN3D",
+    "model_version": "v2.0.0",
     "is_loaded": true,
-    "target_tensor_shape": [1, 32, 64, 64]
+    "weights_source": "nodule_cnn.onnx",
+    "error": null,
+    "classes": ["Benign", "Malignant"],
+    "target_tensor_shape": [1, 28, 28, 28]
   }
 }
 ```
@@ -114,80 +117,82 @@ Returns scan status along with DICOM acquisition parameters stored in MongoDB.
 ## 4. 3D CNN Model Inference
 
 ### `POST /inference/scans/{scan_id}/predict`
-Executes volumetric deep learning inference on the 3D CT scan.
+Classifies **one 28 x 28 x 28 mm crop** of the scan as benign or malignant. The model is not a detector.
 
-**Request Body**:
+Which crop is used (`analysed_region.source`):
+
+| Source | When |
+|---|---|
+| `given_position` | `nodule_center_voxel` was sent (voxels of the uploaded volume) |
+| `whole_nodule_crop` | The upload is a 28x28x28 `.npy` crop with grey values 0-255 |
+| `demo_nodule_position` | Synthetic demo volume |
+| `volume_centre` | Full scan without a position. The answer contains a warning |
+
+**Request Body** (all fields are optional; `confidence_threshold` and `run_gradcam_saliency` are accepted for old clients and have no effect):
 ```json
 {
-  "confidence_threshold": 0.45,
-  "run_gradcam_saliency": true
+  "nodule_center_voxel": { "z": 60, "y": 210, "x": 145 }
 }
 ```
 
-**Response `200 OK`**:
+**Response `200 OK`** (example values):
 ```json
 {
   "id": 1,
   "scan_id": 1,
   "patient_id": 1,
-  "model_name": "MedNet-3D-CNN",
-  "model_version": "v1.2.0",
+  "model_name": "NoduleCNN3D",
+  "model_version": "v2.0.0",
   "status": "COMPLETED",
-  "primary_prediction": "Malignant Suspicion",
-  "confidence_score": 0.8978,
-  "risk_level": "CRITICAL",
-  "processing_time_ms": 138.4,
-  "class_probabilities": {
-    "Normal / No Nodule": 0.0215,
-    "Benign Pulmonary Nodule": 0.0807,
-    "Malignant Suspicion": 0.8978
+  "primary_prediction": "Malignant",
+  "confidence_score": 0.8,
+  "risk_level": "HIGH",
+  "processing_time_ms": 12.4,
+  "class_probabilities": { "Benign": 0.2, "Malignant": 0.8 },
+  "decision_threshold": 0.7301,
+  "analysed_region": {
+    "source": "given_position",
+    "center_voxel": { "z": 60, "y": 210, "x": 145 },
+    "size_mm": [28, 28, 28],
+    "spacing_mm": [1.25, 0.7, 0.7],
+    "volume_shape": [120, 512, 512]
   },
-  "lesions_detected_count": 1,
-  "lesions": [
-    {
-      "lesion_id": "LESION-15_33_31",
-      "nodule_type": "Spiculated Subpleural Pulmonary Nodule",
-      "centroid_voxel": { "z": 15.5, "y": 33.1, "x": 31.8 },
-      "centroid_mm": { "z": 19.4, "y": 23.3, "x": 22.4 },
-      "bounding_box_3d": {
-        "z_min": 0, "z_max": 31,
-        "y_min": 5, "y_max": 58,
-        "x_min": 4, "x_max": 60
-      },
-      "volume_mm3": 15290.21,
-      "malignancy_score": 0.92,
-      "calcification_pattern": "Non-calcified (Soft Tissue Attenuation)",
-      "spiculation_score": 0.88,
-      "lobulation_score": 0.74
-    }
-  ],
-  "slice_abnormality_scores": [0.0, 0.05, 0.12, 0.45, 0.89, 0.92, ...],
+  "is_synthetic_input": false,
+  "model_scope": "Classifies one 28x28x28 mm crop around a lung nodule as benign or malignant...",
+  "warnings": [],
+  "lesions_detected_count": null,
+  "lesions": [],
+  "slice_abnormality_scores": [0.0, 0.0, 0.31, 1.0, 0.42, ...],
   "volumetric_metrics": {
-    "total_lung_volume_cm3": 3420.0,
-    "total_lesion_volume_mm3": 15290.21,
-    "lung_involvement_percentage": 0.4471
+    "total_lung_volume_cm3": null,
+    "total_lesion_volume_mm3": null,
+    "lung_involvement_percentage": null
   },
-  "started_at": "2026-09-26T10:46:10.000Z",
-  "completed_at": "2026-09-26T10:46:10.140Z"
+  "started_at": "2026-12-25T10:46:10.000Z",
+  "completed_at": "2026-12-25T10:46:10.140Z"
 }
 ```
 
+`null` means "not measured". `risk_level` is only a label for the class (`LOW` = Benign, `HIGH` = Malignant).
+
+**Errors:** `404` unknown scan, `422` position outside the volume, `503` the trained model files are missing (there is never a replacement result).
+
 ### `GET /inference/scans/{scan_id}/slice-heatmap/{slice_idx}`
-Returns normalized 2D attention grid and lesion coordinates for an individual axial slice.
+Returns the class activation map of one axial slice as a 16x16 grid (0 outside the analysed crop). `lesions_on_slice` is always empty.
 
 ---
 
 ## 5. Clinical Diagnostic Reports
 
 ### `POST /reports/generate`
-Generates a structured clinical report adhering to Fleischner Society guidelines.
+Generates a report text from the values that were really computed. Everything else is listed as "not measured".
 
 **Request Body**:
 ```json
 {
   "scan_id": 1,
   "inference_run_id": 1,
-  "radiologist_name": "Dr. Elena Rostova, MD (Senior Thoracic Radiologist)"
+  "radiologist_name": "Not reviewed by a radiologist"
 }
 ```
 
@@ -198,12 +203,12 @@ Generates a structured clinical report adhering to Fleischner Society guidelines
   "scan_id": 1,
   "patient_id": 1,
   "inference_run_id": 1,
-  "radiologist_name": "Dr. Elena Rostova, MD (Senior Thoracic Radiologist)",
+  "radiologist_name": "Not reviewed by a radiologist",
   "clinical_history": "40 pack-year smoking history, persistent cough.",
-  "technique": "Helical high-resolution volumetric chest CT acquisition without IV contrast.",
-  "findings": "1. LUNGS AND AIRWAYS: The 3D CNN deep learning analysis identified 1 focal pulmonary lesion...",
-  "impression": "1. MALIGNANT SUSPICION (Model Confidence: 89.8%, Risk Category: CRITICAL)...",
-  "recommendations": "Per Fleischner Society Guidelines for pulmonary nodules: Recommend contrast-enhanced CT or 18F-FDG PET/CT...",
+  "technique": "Uploaded chest CT volume. A 28 x 28 x 28 mm crop with 1 mm voxels was given to a 3D CNN...",
+  "findings": "1. AUTOMATIC ANALYSIS: One crop was classified by NoduleCNN3D v2.0.0: Malignant (malignant score 0.80, ...)...",
+  "impression": "Model output for the analysed crop: Malignant (...). This is not a diagnosis. A radiologist has to review the images.",
+  "recommendations": "The software gives no treatment or follow-up advice...",
   "status": "FINALIZED",
   "created_at": "2026-09-26T10:47:00.000Z",
   "updated_at": "2026-09-26T10:47:00.000Z"
