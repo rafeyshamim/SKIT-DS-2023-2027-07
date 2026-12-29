@@ -1,4 +1,12 @@
-"""SQLAlchemy model for AI inference runs executed against CT scans."""
+"""SQLAlchemy ORM model for AI inference runs executed against CT scans.
+
+Persists relational execution metadata in the `inference_runs` table:
+- `primary_prediction`: Diagnostic class output (e.g. Normal, Benign, Malignant Suspicion)
+- `confidence_score`: Normalized confidence probability in [0.0, 1.0]
+- `risk_level`: Clinical risk tier (LOW, MODERATE, HIGH, CRITICAL)
+- `status`: Lifecycle state (QUEUED -> RUNNING -> COMPLETED | FAILED)
+- `mongo_payload_id`: Cross-database reference to the MongoDB `inference_payloads` document
+"""
 
 import enum
 from datetime import datetime, timezone
@@ -17,11 +25,14 @@ from sqlalchemy import (
     Text,
 )
 from sqlalchemy.orm import relationship, validates
+
 from app.core.utils import get_utc_now
 from app.db.session import Base
 
 
 class InferenceStatusEnum(str, enum.Enum):
+    """Execution lifecycle states for a 3D CNN inference run."""
+
     QUEUED = "QUEUED"
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
@@ -29,6 +40,8 @@ class InferenceStatusEnum(str, enum.Enum):
 
 
 class RiskLevelEnum(str, enum.Enum):
+    """Clinical malignancy risk stratification categories."""
+
     LOW = "LOW"
     MODERATE = "MODERATE"
     HIGH = "HIGH"
@@ -46,7 +59,7 @@ def _as_utc(dt: datetime) -> datetime:
 
 
 class InferenceRun(Base):
-    """A single model inference executed on a CT scan.
+    """A single 3D CNN model inference executed on a CT scan.
 
     Lifecycle: QUEUED -> RUNNING -> COMPLETED | FAILED
     """
@@ -57,6 +70,10 @@ class InferenceRun(Base):
             "confidence_score IS NULL "
             "OR (confidence_score >= 0 AND confidence_score <= 1)",
             name="ck_inference_runs_confidence_range",
+        ),
+        CheckConstraint(
+            "processing_time_ms IS NULL OR processing_time_ms >= 0",
+            name="ck_inference_runs_processing_time_non_negative",
         ),
         CheckConstraint(
             "status <> 'COMPLETED' "
@@ -80,7 +97,7 @@ class InferenceRun(Base):
     )
 
     # Set explicitly by the inference service so every run is traceable
-    # to the exact model that produced it.
+    # to the exact model checkpoint that produced it.
     model_name = Column(String(64), nullable=False, default="MedNet-3D-CNN")
     model_version = Column(String(32), nullable=False, default="v1.2.0")
 
@@ -107,9 +124,10 @@ class InferenceRun(Base):
             validate_strings=True,
         ),
         nullable=True,
+        index=True,
     )
 
-    # Reference to MongoDB `inference_payloads` (3D bounding boxes, slice heatmaps).
+    # Foreign reference to MongoDB `inference_payloads` (3D bounding boxes, slice heatmaps).
     mongo_payload_id = Column(String(64), nullable=True, index=True)
 
     processing_time_ms = Column(Float, nullable=True)
@@ -143,6 +161,12 @@ class InferenceRun(Base):
             raise ValueError("confidence_score must be between 0.0 and 1.0")
         return value
 
+    @validates("processing_time_ms")
+    def _validate_processing_time(self, _key: str, value: Optional[float]) -> Optional[float]:
+        if value is not None and value < 0.0:
+            raise ValueError("processing_time_ms must be non-negative")
+        return value
+
     # ------------------------------------------------------------------ #
     # State transitions
     # ------------------------------------------------------------------ #
@@ -150,6 +174,8 @@ class InferenceRun(Base):
         """Transitions state to RUNNING and records execution start timestamp."""
         self.status = InferenceStatusEnum.RUNNING
         self.started_at = get_utc_now()
+        self.completed_at = None
+        self.error_message = None
 
     def mark_completed(
         self,
@@ -159,7 +185,10 @@ class InferenceRun(Base):
         mongo_payload_id: Optional[str] = None,
         duration_ms: Optional[float] = None,
     ) -> None:
-        """Transitions state to COMPLETED and stores prediction deliverables."""
+        """Transitions state to COMPLETED and stores relational prediction deliverables."""
+        if not prediction:
+            raise ValueError("primary_prediction cannot be empty when marking run COMPLETED")
+
         now = get_utc_now()
         self.status = InferenceStatusEnum.COMPLETED
         self.primary_prediction = prediction
@@ -173,17 +202,17 @@ class InferenceRun(Base):
             self.processing_time_ms = duration_ms
         elif self.started_at:
             delta = _as_utc(now) - _as_utc(self.started_at)
-            self.processing_time_ms = round(delta.total_seconds() * 1000.0, 2)
+            self.processing_time_ms = round(max(0.0, delta.total_seconds() * 1000.0), 2)
 
     def mark_failed(self, error_message: str) -> None:
         """Transitions state to FAILED and records exception diagnostics."""
         now = get_utc_now()
         self.status = InferenceStatusEnum.FAILED
-        self.error_message = error_message
+        self.error_message = error_message or "Unknown inference execution error"
         self.completed_at = now
         if self.started_at:
             delta = _as_utc(now) - _as_utc(self.started_at)
-            self.processing_time_ms = round(delta.total_seconds() * 1000.0, 2)
+            self.processing_time_ms = round(max(0.0, delta.total_seconds() * 1000.0), 2)
 
     # ------------------------------------------------------------------ #
     # Helpers
@@ -227,3 +256,6 @@ class InferenceRun(Base):
             "started_at": iso(self.started_at),
             "completed_at": iso(self.completed_at),
         }
+
+
+__all__ = ["InferenceStatusEnum", "RiskLevelEnum", "InferenceRun"]
