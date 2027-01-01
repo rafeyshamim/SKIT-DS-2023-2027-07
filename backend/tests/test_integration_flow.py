@@ -57,9 +57,8 @@ def test_full_medical_ai_lifecycle(client):
 
     assert inf_result["status"] == "COMPLETED"
     assert inf_result["primary_prediction"] in [
-        "Normal / No Nodule",
-        "Benign Pulmonary Nodule",
-        "Malignant Suspicion"
+        "Benign",
+        "Malignant",
     ]
     assert 0.0 <= inf_result["confidence_score"] <= 1.0
     assert inf_result["processing_time_ms"] > 0

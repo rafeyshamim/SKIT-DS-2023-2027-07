@@ -137,7 +137,7 @@ The major objectives of this project are:
 ### Technology Stack
 
 - **Programming Language:** Python 3.10+
-- **AI / ML Framework:** TensorFlow 2.13+ / Keras
+- **AI / ML Framework:** PyTorch for training the nodule model, ONNX Runtime in the backend; TensorFlow 2.13+ / Keras for the older command line pipeline
 - **Medical Imaging:** NiBabel (NIfTI), MedMNIST3D (OrganMNIST3D, etc.)
 - **Computer Vision & Scientific Computing:** NumPy, SciPy (`scipy.ndimage`), scikit-image (Marching Cubes)
 - **3D Reconstruction & Visualization:** Plotly (interactive 3D WebGL isosurfaces), Matplotlib, Seaborn
@@ -237,25 +237,25 @@ MedVision 3D includes a full-stack, end-to-end clinical interface built with **R
 ### Architecture:
 - **Frontend**: React 19, Lucide Icons, HTML5 Canvas 2D/3D Rendering, Glassmorphic Clinical Cyberpunk Design System (`http://localhost:3000`).
 - **Backend**: FastAPI, SQLAlchemy + SQLite, NoSQL Document Store, 3D CNN Inference Engine (`http://127.0.0.1:8000`).
-- **Pipeline**: Automated multiplanar slice reformatting, 3D marching cubes isosurface extraction, 3D CNN lesion localization, and Fleischner Society clinical reporting.
+- **Pipeline**: Automated multiplanar slice reformatting, 3D marching cubes isosurface extraction, benign / malignant classification of one nodule crop with a trained 3D CNN, and an automatic report text.
 
 ### 🌟 4 Core End-to-End Screens:
 1. **CT Scan Ingestion & Upload (`Screen 1`)**:
    - Supports multi-part DICOM, NIfTI (.nii, .nii.gz), ZIP slice archives, and Numpy (.npy) volumes.
-   - Includes **Instant Demo Mode** button to synthesize calibrated 32-slice thoracic CT scans with lung parenchyma.
+   - Includes **Instant Demo Mode** button to create a synthetic 32-slice chest volume (computer-made, not a patient scan).
    - Patient registration & MRN tracking.
 2. **3D Multiplanar Organ & Slice Scrubber (`Screen 2`)**:
    - Multiplanar 2D slice scrubber (Axial, Coronal, Sagittal views).
    - Automated animation playback, scrubbing slider, and slice jumping.
    - Clinical window presets (Lung, Bone, Soft Tissue).
    - Real-time AI Saliency & Heatmap layer with opacity control.
-   - Interactive 3D WebGL / Canvas volumetric organ isosurface with rotation, zoom, and 3D bounding box overlay.
+   - Interactive 3D WebGL / Canvas volumetric organ isosurface with rotation and zoom.
 3. **AI Disease Analysis & Quantitative Findings (`Screen 3`)**:
-   - 3D CNN primary diagnosis and circular confidence percentage meter.
-   - Multi-class softmax probability breakdown.
-   - Volumetric metrics: Total lung volume (cm³), lesion volume (mm³), lung involvement percentage (%).
-   - Detected 3D lesion table with 3D centroid coordinates and malignancy scoring.
-   - Printable Fleischner Society clinical diagnostic report with radiologist sign-off.
+   - Benign / malignant output of the 3D CNN for one 28 mm crop, with the model score.
+   - Optional input of the nodule position (z, y, x). The model does not search for nodules.
+   - Notes that explain the limits of each result (for example: demo volume, no position given).
+   - Lung volume, lesion volume and number of lesions are shown as "Not measured".
+   - Printable report text. It is automatic output and not a diagnosis.
 4. **AI Model Training & Online Dataset Dashboard (`Screen 4`)**:
    - Online MedMNIST3D dataset ingestion & verification status (31.1 MB verified from Zenodo).
    - Background training trigger with selectable epoch intervals.
@@ -349,15 +349,41 @@ pytest
 
 ## 📊 Results
 
-The final version of this section will contain:
+### Nodule classification (3D CNN)
 
-- 3D reconstruction examples
-- Input vs. reconstructed output
-- Disease analysis results
-- Model performance metrics
-- Accuracy / precision / recall where applicable
-- Visualization screenshots
-- Performance comparison
+Test split of NoduleMNIST3D: 310 nodules, 64 of them malignant. The best epoch and the decision threshold (0.7301) were chosen on the validation split; the test split was used one time.
+
+| Metric | Trained 3D CNN | Baseline: always "Benign" |
+|---|---|---|
+| Accuracy | 0.8484 | 0.7935 |
+| AUC | 0.8861 (95 % interval 0.8412 - 0.9239) | 0.5 |
+| Sensitivity (malignant found) | 0.7188 | 0.0 |
+| Specificity (benign found) | 0.8821 | 1.0 |
+| Precision | 0.6133 | - |
+| F1 | 0.6619 | 0.0 |
+
+Confusion matrix: 217 benign correct, 29 benign called malignant, 18 malignant missed, 46 malignant found. The model misses about 28 % of the malignant nodules.
+
+**Data:** NoduleMNIST3D from [MedMNIST v2](https://medmnist.com/) (license CC BY 4.0), made from the public LIDC-IDRI chest CT data. The official split is used. Reference: J. Yang et al., "MedMNIST v2 - A large-scale lightweight benchmark for 2D and 3D biomedical image classification", *Scientific Data*, 2023, [doi:10.1038/s41597-022-01721-8](https://doi.org/10.1038/s41597-022-01721-8).
+
+**Train again (about 6 minutes on a laptop CPU with 6 threads):**
+
+```bash
+pip install -r scripts/requirements-train.txt
+python scripts/train_nodule_model.py
+```
+
+The script writes `backend/app/model_files/nodule_cnn.onnx` and `nodule_cnn_metrics.json` (all numbers above come from this file).
+
+**Limits**
+
+- The model is a **classifier for one crop, not a detector**. It expects a 28 x 28 x 28 mm cube with a nodule in the middle. For a full CT scan, the position of the nodule must be given. Without it, the backend uses the centre of the volume and adds a warning.
+- It always answers "Benign" or "Malignant", also when there is no nodule in the crop.
+- MedMNIST left out nodules with an unclear rating (level 3 of 5). Real cases are harder than this test set. The labels are ratings of radiologists, not biopsy results.
+- The test split is small, so the numbers have a wide uncertainty. The model was not tested on scans from other sources.
+- MedMNIST does not document the grey value range for this data set. For CT volumes the backend uses -1024 to 400 HU, which is an assumption.
+- The score is not a calibrated probability.
+- **Not for medical use.**
 
 ### Example
 

@@ -18,17 +18,22 @@ const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => 
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 }[char]));
 
+// null / undefined means that the backend did not measure this value
+const measured = (value, unit = '') => (value === null || value === undefined ? 'Not measured' : `${value}${unit}`);
+
 export default function ResultsView({ currentScan, onNavigateToViewer }) {
   const [inferenceResult, setInferenceResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [analysisError, setAnalysisError] = useState('');
   const [printError, setPrintError] = useState('');
   const [report, setReport] = useState(null);
+  const [nodulePosition, setNodulePosition] = useState({ z: '', y: '', x: '' });
   const [generatingReport, setGeneratingReport] = useState(false);
-  const [radiologistName, setRadiologistName] = useState('Dr. Elena Rostova, MD (Senior Thoracic Radiologist)');
+  const [radiologistName, setRadiologistName] = useState('Not reviewed by a radiologist');
 
   useEffect(() => {
     if (currentScan) {
+      setNodulePosition({ z: '', y: '', x: '' });
       loadLatestOrRun();
     }
   }, [currentScan]);
@@ -55,11 +60,18 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
     }
   }
 
+  // All three fields are needed; otherwise the backend chooses the region and says so.
+  function positionOrNull() {
+    const { z, y, x } = nodulePosition;
+    if ([z, y, x].some((value) => value === '')) return null;
+    return { z: Number(z), y: Number(y), x: Number(x) };
+  }
+
   async function handleRerunInference() {
     setLoading(true);
     setAnalysisError('');
     try {
-      const data = await triggerInference(currentScan.id, 0.45);
+      const data = await triggerInference(currentScan.id, 0.45, positionOrNull());
       setInferenceResult(data);
       const rep = await generateClinicalReport(currentScan.id, data.id, radiologistName);
       setReport(rep);
@@ -96,6 +108,7 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
         <td>${escapeHtml(lesion.volume_mm3)} mm³</td>
         <td>${(Number(lesion.malignancy_score || 0) * 100).toFixed(1)}%</td>
       </tr>`).join('');
+    const notes = (inferenceResult.warnings || []).map((note) => `<li>${escapeHtml(note)}</li>`).join('');
     const paragraph = (value, fallback) => escapeHtml(value || fallback);
 
     printWindow.document.open();
@@ -126,20 +139,21 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
       </style></head><body>
         <header class="top"><div><h1>MedVision 3D</h1><div class="muted">AI-assisted volumetric CT analysis report</div></div>
           <div><strong>Scan:</strong> ${escapeHtml(currentScan.scan_uid)}<br><strong>Date:</strong> ${new Date().toLocaleDateString()}</div></header>
+        ${notes ? `<h2>Please note</h2><ul>${notes}</ul>` : ''}
         <h2>Analysis Summary</h2>
         <p><strong>Prediction:</strong> ${escapeHtml(inferenceResult.primary_prediction)}</p>
-        <p><strong>Risk category:</strong> ${escapeHtml(inferenceResult.risk_level)}</p>
-        <p><strong>Confidence:</strong> ${(Number(inferenceResult.confidence_score || 0) * 100).toFixed(1)}%</p>
+        <p><strong>Risk label (from the class, not a clinical score):</strong> ${escapeHtml(inferenceResult.risk_level)}</p>
+        <p><strong>Score of the predicted class:</strong> ${(Number(inferenceResult.confidence_score || 0) * 100).toFixed(1)}%</p>
         <p><strong>Model:</strong> ${escapeHtml(inferenceResult.model_name)} ${escapeHtml(inferenceResult.model_version)} · Run #${escapeHtml(inferenceResult.id)}</p>
         <div class="summary">
-          <div class="metric">Total lung volume<strong>${escapeHtml(metrics.total_lung_volume_cm3 ?? '—')} cm³</strong></div>
-          <div class="metric">Total lesion volume<strong>${escapeHtml(metrics.total_lesion_volume_mm3 ?? '—')} mm³</strong></div>
-          <div class="metric">Lung involvement<strong>${escapeHtml(metrics.lung_involvement_percentage ?? '—')}%</strong></div>
-          <div class="metric">Lesions detected<strong>${escapeHtml(inferenceResult.lesions_detected_count ?? 0)}</strong></div>
+          <div class="metric">Total lung volume<strong>${escapeHtml(measured(metrics.total_lung_volume_cm3, ' cm³'))}</strong></div>
+          <div class="metric">Total lesion volume<strong>${escapeHtml(measured(metrics.total_lesion_volume_mm3, ' mm³'))}</strong></div>
+          <div class="metric">Lung involvement<strong>${escapeHtml(measured(metrics.lung_involvement_percentage, '%'))}</strong></div>
+          <div class="metric">Lesions detected<strong>${escapeHtml(measured(inferenceResult.lesions_detected_count))}</strong></div>
         </div>
-        <h2>Class Probabilities</h2><table><tbody>${probabilities || '<tr><td>No probability data</td></tr>'}</tbody></table>
+        <h2>Model Scores</h2><table><tbody>${probabilities || '<tr><td>No probability data</td></tr>'}</tbody></table>
         <h2>Detected Lesions</h2><table><thead><tr><th>ID</th><th>Morphology</th><th>Centroid</th><th>Volume</th><th>Score</th></tr></thead>
-          <tbody>${lesions || '<tr><td colspan="5">No lesions reported</td></tr>'}</tbody></table>
+          <tbody>${lesions || '<tr><td colspan="5">Not measured: the model classifies one crop and does not detect lesions</td></tr>'}</tbody></table>
         <h2>Clinical Findings</h2><p>${paragraph(report?.findings, 'No narrative findings are available.')}</p>
         <h2>Impression</h2><p>${paragraph(report?.impression, inferenceResult.primary_prediction)}</p>
         <h2>Recommendations</h2><p>${paragraph(report?.recommendations, 'No recommendations are available.')}</p>
@@ -176,6 +190,21 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
         </div>
 
         <div style={{ display: 'flex', gap: '0.75rem' }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.8rem' }} title="Centre of the nodule in voxels of the uploaded volume (optional)">
+            Nodule centre
+            {['z', 'y', 'x'].map((axis) => (
+              <input
+                key={axis}
+                type="number"
+                min="0"
+                placeholder={axis}
+                aria-label={`Nodule centre ${axis} (voxel)`}
+                value={nodulePosition[axis]}
+                onChange={(e) => setNodulePosition((prev) => ({ ...prev, [axis]: e.target.value }))}
+                style={{ width: '4rem', padding: '0.35rem' }}
+              />
+            ))}
+          </span>
           <button
             className="btn btn-secondary"
             onClick={handleRerunInference}
@@ -205,7 +234,7 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
           <div style={{ width: '48px', height: '48px', border: '3px solid rgba(0, 210, 180, 0.2)', borderTopColor: 'var(--primary)', borderRadius: '50%', margin: '0 auto 1.5rem', animation: 'spin 1s linear infinite' }} />
           <h3 style={{ fontSize: '1.25rem', marginBottom: '0.5rem' }}>Executing 3D CNN Volumetric Inference...</h3>
           <p style={{ color: '#94a3b8' }}>
-            Forward pass on (1, 1, 32, 64, 64) tensor · 3D spatial convolutions · Grad-CAM localization
+            Classifying one 28 × 28 × 28 mm crop with the 3D CNN
           </p>
         </div>
       ) : analysisError && !inferenceResult ? (
@@ -220,6 +249,17 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
         </div>
       ) : inferenceResult ? (
         <>
+          {(inferenceResult.warnings || []).length > 0 && (
+            <div className="glass-panel" role="note" style={{ padding: '1rem 1.25rem', marginBottom: '1.25rem', borderColor: '#f59e0b' }}>
+              {inferenceResult.warnings.map((note) => (
+                <p key={note} style={{ display: 'flex', gap: '0.6rem', margin: '0.25rem 0' }}>
+                  <AlertTriangle size={16} color="#f59e0b" style={{ flexShrink: 0, marginTop: '0.2rem' }} />
+                  <span>{note}</span>
+                </p>
+              ))}
+            </div>
+          )}
+
           {/* Primary Prediction Hero Banner */}
           <div className={`prediction-hero-card ${isCritical ? 'critical' : 'moderate'}`} style={{ marginBottom: '1.75rem' }}>
             <div>
@@ -242,8 +282,8 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
 
               <p style={{ color: 'var(--text-muted)', maxWidth: '560px' }}>
                 {isCritical 
-                  ? 'Focal pulmonary nodule detected within right thoracic parenchymal window demonstrating malignant morphological characteristics.'
-                  : 'Volumetric CT scan indicates low-density pulmonary features consistent with benign clinical guidelines.'}
+                  ? 'The model finds the analysed 28 mm crop more similar to the malignant nodules in its training data. This is not a diagnosis.'
+                  : 'The model finds the analysed 28 mm crop more similar to the benign nodules in its training data. This is not a diagnosis.'}
               </p>
             </div>
 
@@ -264,13 +304,13 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
 
               <div>
                 <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  Confidence
+                  Model score
                 </div>
                 <div className="gauge-value-text font-mono">
                   {confidencePct}%
                 </div>
                 <div style={{ fontSize: '0.75rem', color: isCritical ? '#e11d48' : 'var(--primary-hover)', fontWeight: 600 }}>
-                  {inferenceResult.confidence_score >= 0.45 ? 'Validated' : 'Borderline'}
+                  {inferenceResult.decision_threshold != null ? `Malignant if its score is ${Math.round(inferenceResult.decision_threshold * 100)}% or more` : 'Not a probability'}
                 </div>
               </div>
             </div>
@@ -280,10 +320,10 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
             {/* Probability Bars */}
             <div className="glass-panel" style={{ padding: '1.5rem' }}>
               <h3 style={{ fontSize: '1.05rem', marginBottom: '0.35rem', color: 'var(--text-main)' }}>
-                Diagnostic Class Probabilities
+                Model Scores per Class
               </h3>
               <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginBottom: '1.15rem' }}>
-                3D CNN Softmax distribution across target pulmonary nodule categories
+                Output of the 3D CNN for the analysed crop (not a calibrated probability)
               </p>
 
               <div className="prob-bar-container">
@@ -323,35 +363,35 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
                 Volumetric CT Metrics
               </h3>
               <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginBottom: '1.15rem' }}>
-                Quantified anatomical parenchyma and lesion volumetric calculations
+                Values that the system does not compute are shown as “Not measured”
               </p>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem' }}>
                 <div style={{ background: 'var(--bg-base)', padding: '0.85rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-subtle)' }}>
                   <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginBottom: '0.2rem' }}>Total Lung Volume</div>
                   <div className="font-mono" style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-main)' }}>
-                    {inferenceResult.volumetric_metrics?.total_lung_volume_cm3 || 3420} cm³
+                    {measured(inferenceResult.volumetric_metrics?.total_lung_volume_cm3, ' cm³')}
                   </div>
                 </div>
 
                 <div style={{ background: 'var(--bg-base)', padding: '0.85rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-subtle)' }}>
                   <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginBottom: '0.2rem' }}>Total Lesion Volume</div>
                   <div className="font-mono" style={{ fontSize: '1.25rem', fontWeight: 700, color: isCritical ? '#e11d48' : 'var(--primary-hover)' }}>
-                    {inferenceResult.volumetric_metrics?.total_lesion_volume_mm3?.toFixed(1) || 15290.2} mm³
+                    {measured(inferenceResult.volumetric_metrics?.total_lesion_volume_mm3, ' mm³')}
                   </div>
                 </div>
 
                 <div style={{ background: 'var(--bg-base)', padding: '0.85rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-subtle)' }}>
                   <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginBottom: '0.2rem' }}>Lung Involvement</div>
                   <div className="font-mono" style={{ fontSize: '1.25rem', fontWeight: 700, color: '#0284c7' }}>
-                    {inferenceResult.volumetric_metrics?.lung_involvement_percentage?.toFixed(2) || '0.45'}%
+                    {measured(inferenceResult.volumetric_metrics?.lung_involvement_percentage, '%')}
                   </div>
                 </div>
 
                 <div style={{ background: 'var(--bg-base)', padding: '0.85rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-subtle)' }}>
                   <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginBottom: '0.2rem' }}>Lesions Detected</div>
                   <div className="font-mono" style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-main)' }}>
-                    {inferenceResult.lesions_detected_count || 1}
+                    {measured(inferenceResult.lesions_detected_count)}
                   </div>
                 </div>
               </div>
@@ -392,8 +432,8 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
                             {Math.round(lesion.malignancy_score * 100)}%
                           </span>
                         </td>
-                        <td style={{ fontSize: '0.8rem' }}>{lesion.calcification_pattern}</td>
-                        <td className="font-mono">{lesion.spiculation_score}</td>
+                        <td style={{ fontSize: '0.8rem' }}>{measured(lesion.calcification_pattern)}</td>
+                        <td className="font-mono">{measured(lesion.spiculation_score)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -410,7 +450,7 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
                   DEPARTMENT OF THORACIC RADIOLOGY & MEDICAL AI
                 </h2>
                 <div style={{ fontSize: '0.9rem', color: '#475569' }}>
-                  Volumetric 3D CT Diagnostic Analysis · Fleischner Society Protocol
+                  Automatic analysis of one nodule crop · academic demonstration, not a diagnosis
                 </div>
               </div>
               <div style={{ textAlign: 'right', fontSize: '0.82rem', color: '#64748b' }}>
@@ -420,54 +460,54 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem', paddingBottom: '1rem', marginBottom: '1.5rem', borderBottom: '1px solid #e2e8f0', fontSize: '0.85rem' }}>
-              <div><strong>PATIENT MRN:</strong> {currentScan.patient_mrn || 'MRN-2026-9042'}</div>
-              <div><strong>NAME:</strong> {currentScan.patient_name || 'Jane Doe'}</div>
+              <div><strong>PATIENT MRN:</strong> {currentScan.patient_mrn || 'Not available'}</div>
+              <div><strong>NAME:</strong> {currentScan.patient_name || 'Not available'}</div>
               <div><strong>MODALITY:</strong> CT (Axial 32)</div>
-              <div><strong>STATUS:</strong> FINALIZED</div>
+              <div><strong>STATUS:</strong> Automatic output</div>
             </div>
 
             <div className="report-section">
               <div className="report-section-title">Clinical History & Indication</div>
               <div className="report-text">
-                {report?.clinical_history || 'Long-term tobacco exposure (35 pack-years), chronic cough, nodule surveillance screening.'}
+                {report?.clinical_history || 'No clinical history is available.'}
               </div>
             </div>
 
             <div className="report-section">
               <div className="report-section-title">Technique & Volumetric Acquisition</div>
               <div className="report-text">
-                {report?.technique || 'Helical high-resolution volumetric chest CT acquisition without IV contrast. Hounsfield Unit lung windowing (-600 HU WL, 1500 HU WW). Deep learning 3D CNN inference model.'}
+                {report?.technique || 'No information about the acquisition is available.'}
               </div>
             </div>
 
             <div className="report-section">
               <div className="report-section-title">Diagnostic Findings</div>
               <div className="report-text">
-                {report?.findings || '1. LUNGS AND AIRWAYS: The 3D CNN deep learning analysis identified 1 focal pulmonary lesion measuring 15,290 mm³ in right mid-lung zone with spiculation and non-calcified soft tissue attenuation.'}
+                {report?.findings || 'No findings text is available.'}
               </div>
             </div>
 
             <div className="report-section">
               <div className="report-section-title">Impression & Diagnostic Assessment</div>
               <div className="report-text" style={{ fontWeight: 600, color: isCritical ? '#dc2626' : '#059669' }}>
-                {report?.impression || `1. ${inferenceResult.primary_prediction.toUpperCase()} (Model Confidence: ${confidencePct}%, Risk Category: ${inferenceResult.risk_level}).`}
+                {report?.impression || 'No impression text is available.'}
               </div>
             </div>
 
             <div className="report-section">
               <div className="report-section-title">Recommendations</div>
               <div className="report-text">
-                {report?.recommendations || 'Per Fleischner Society Guidelines for pulmonary nodules: Recommend contrast-enhanced CT or 18F-FDG PET/CT within 3 months, followed by multidisciplinary thoracic tumor board consultation.'}
+                {report?.recommendations || 'No recommendations are available.'}
               </div>
             </div>
 
             <div className="report-signature">
               <div>
                 <div style={{ fontSize: '0.78rem', color: '#64748b' }}>REPORT GENERATED BY:</div>
-                <div style={{ fontWeight: 600 }}>MedVision 3D Deep Learning Diagnostic Engine v1.2</div>
+                <div style={{ fontWeight: 600 }}>{inferenceResult.model_name} {inferenceResult.model_version}</div>
               </div>
               <div style={{ textAlign: 'right' }}>
-                <div style={{ fontSize: '0.78rem', color: '#64748b' }}>ELECTRONIC SIGN-OFF:</div>
+                <div style={{ fontSize: '0.78rem', color: '#64748b' }}>REVIEW:</div>
                 <div style={{ fontWeight: 700, color: '#0f172a' }}>{radiologistName}</div>
               </div>
             </div>

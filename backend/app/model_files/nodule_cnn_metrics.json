@@ -1,0 +1,85 @@
+{
+  "model_name": "NoduleCNN3D",
+  "model_version": "v2.0.0",
+  "task": "Classify one 28x28x28 lung nodule crop as benign or malignant",
+  "classes": [
+    "Benign",
+    "Malignant"
+  ],
+  "input": "float32 (batch, 1, 28, 28, 28), 1 mm voxels, grey values 0-255 divided by 255",
+  "decision_threshold": 0.7301,
+  "threshold_rule": "maximum of sensitivity + specificity on the validation split",
+  "dataset": "NoduleMNIST3D (MedMNIST v2), official split",
+  "samples_per_split": {
+    "train": 1158,
+    "val": 165,
+    "test": 310
+  },
+  "malignant_per_split": {
+    "train": 295,
+    "val": 42,
+    "test": 64
+  },
+  "training": {
+    "seed": 42,
+    "epochs": 40,
+    "best_epoch_on_val": 28,
+    "batch_size": 32,
+    "learning_rate": 0.002,
+    "positive_class_weight": 2.9254,
+    "parameters": 208273,
+    "torch": "2.16.0+cpu",
+    "seconds": 334
+  },
+  "date": "2026-12-25",
+  "validation": {
+    "samples": 165,
+    "accuracy": 0.8788,
+    "auc": 0.8918,
+    "sensitivity": 0.6905,
+    "specificity": 0.9431,
+    "precision": 0.8056,
+    "f1": 0.7436,
+    "confusion_matrix": {
+      "tn": 116,
+      "fp": 7,
+      "fn": 13,
+      "tp": 29
+    },
+    "majority_class_baseline_accuracy": 0.7455
+  },
+  "test": {
+    "samples": 310,
+    "accuracy": 0.8484,
+    "auc": 0.8861,
+    "sensitivity": 0.7188,
+    "specificity": 0.8821,
+    "precision": 0.6133,
+    "f1": 0.6619,
+    "confusion_matrix": {
+      "tn": 217,
+      "fp": 29,
+      "fn": 18,
+      "tp": 46
+    },
+    "majority_class_baseline_accuracy": 0.7935,
+    "auc_95_interval_bootstrap": [
+      0.8412,
+      0.9239
+    ]
+  },
+  "first_test_probabilities": [
+    0.7774,
+    0.1195,
+    0.1371,
+    0.2618,
+    0.88,
+    0.2833,
+    0.3216,
+    0.206,
+    0.2779,
+    0.0992,
+    0.9389,
+    0.4973
+  ]
+}

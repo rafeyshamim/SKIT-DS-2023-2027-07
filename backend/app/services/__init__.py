@@ -1,6 +1,6 @@
 from app.services.storage_service import storage_service, StorageService
 from app.services.dicom_processor import dicom_processor, DicomProcessor
-from app.services.model_service import model_service, ModelService, Model3DCNN
+from app.services.model_service import model_service, ModelService, NoduleClassifier
 from app.services.report_service import report_service, ReportService
 
 __all__ = [
@@ -10,7 +10,7 @@ __all__ = [
     "DicomProcessor",
     "model_service",
     "ModelService",
-    "Model3DCNN",
+    "NoduleClassifier",
     "report_service",
     "ReportService",
 ]

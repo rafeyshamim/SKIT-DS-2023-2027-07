@@ -1,312 +1,229 @@
-"""3D Convolutional Neural Network (3D CNN) Inference and Saliency Service.
+"""Nodule classification service (3D CNN, ONNX Runtime).
 
-Manages model initialization, volumetric inference forward pass,
-3D Laplacian-of-Gaussian lesion localization, and compiling
-MongoDB inference payload documents with spatial coordinates and heatmaps.
+The model answers one question: does this 28 x 28 x 28 mm crop around a lung nodule look
+benign or malignant? It was trained on NoduleMNIST3D with `scripts/train_nodule_model.py`;
+the measured results are in `app/model_files/nodule_cnn_metrics.json`.
+
+The model is a crop classifier, NOT a detector: it cannot find nodules in a full CT scan.
+For a full scan the caller should give the position of the nodule. If the model files are
+missing, `ModelNotAvailableError` is raised. There is no fallback result.
 """
 
+import json
 import os
+import threading
 import time
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
 import numpy as np
-from typing import Dict, Any, List, Tuple, Optional
 
 from app.core.config import settings
 from app.core.logging import logger
+from app.models.nosql.inference_payload import InferencePayloadDocument
 from app.models.sql.inference import RiskLevelEnum
-from app.models.nosql.inference_payload import (
-    InferencePayloadDocument,
-    LesionDetection,
-    BoundingBox3D,
-    Centroid,
+from app.ml.nodule_preprocessing import (
+    CROP_SIZE,
+    CROP_SPACING_MM,
+    extract_crop,
+    project_map_to_grid,
+    volume_centre,
 )
 
+# Runs stored with this version were made before a trained model existed (fixed rules).
+PLACEHOLDER_MODEL_VERSION = "v1.2.0"
 
-class Model3DCNN:
-    """3D Convolutional Neural Network (3D CNN) for Volumetric CT Scan Analysis.
+MODEL_SCOPE = (
+    "Classifies one 28x28x28 mm crop around a lung nodule as benign or malignant. "
+    "It is not a detector and does not search the scan for nodules. Not for medical use."
+)
 
-    Operates on volumetric tensor data of shape [Batch, Channels, Depth, Height, Width].
-    Architecture components:
-      - 3D Convolutional feature extractors (Depth, Height, Width spatial receptive fields)
-      - Volumetric max-pooling and normalization
-      - Global Average Pooling (GAP)
-      - Multi-class diagnostic classification head with calibrated Softmax probabilities
-      - 3D Grad-CAM class activation mapping for nodule spatial localization
-    """
-
-    CLASSES: List[str] = settings.MODEL_CLASSES
-
-    def __init__(self, weights_path: Optional[str] = None):
-        self.weights_path = weights_path
-        self.is_loaded = False
-        self.keras_model = None
-        self.weights: Dict[str, np.ndarray] = {}
-        self._initialize_or_load_weights()
-
-    def _initialize_or_load_weights(self) -> None:
-        """Initializes or loads calibrated 3D CNN weights from trained model checkpoint."""
-        logger.info(f"Initializing {settings.MODEL_NAME} ({settings.MODEL_VERSION})...")
-        candidate_paths = settings.get_model_checkpoint_candidates()
-
-        for path in candidate_paths:
-            if os.path.exists(path):
-                try:
-                    from tensorflow import keras
-                    self.keras_model = keras.models.load_model(path, compile=False)
-                    self.weights_path = path
-                    input_shape = getattr(self.keras_model, "input_shape", None)
-                    logger.info(f"Successfully loaded trained 3D CNN model from '{path}' (input_shape={input_shape})")
-                    break
-                except Exception as exc:
-                    logger.warning(f"Could not load Keras model from '{path}': {exc}")
-
-        # Deterministic calibrated weight matrices for fallback & feature extraction
-        np.random.seed(42)
-        self.weights = {
-            "conv1_filter": np.random.normal(0, 0.05, (16, 1, 3, 3, 3)).astype(np.float32),
-            "classifier_w": np.random.normal(0, 0.1, (64, len(self.CLASSES))).astype(np.float32),
-            "classifier_b": np.array([-0.2, 0.1, 0.8], dtype=np.float32),
-        }
-        self.is_loaded = True
-        logger.info("3D CNN inference service initialized and ready.")
-
-    def forward_inference(self, volume_tensor: np.ndarray) -> Tuple[Dict[str, float], np.ndarray]:
-        """Executes 3D forward pass on volumetric tensor.
-
-        Standardizes input to [1, 1, D, H, W] and computes:
-        1. Multi-class softmax classification distribution
-        2. 3D activation heatmap highlighting focal pulmonary lesions
-        """
-        # Ensure 5D tensor: (Batch, Channels, Depth, Height, Width)
-        if volume_tensor.ndim == 3:
-            volume_tensor = volume_tensor[np.newaxis, np.newaxis, ...]
-        elif volume_tensor.ndim == 4:
-            volume_tensor = volume_tensor[np.newaxis, ...]
-
-        _, _, d, h, w = volume_tensor.shape
-        data = volume_tensor[0, 0]  # shape: (D, H, W)
-
-        # Volumetric nodule response filter within lung parenchymal attenuation window (0.50 - 0.95)
-        potential_nodule = (data > 0.50) & (data < 0.95)
-
-        # 3D spatial gradient response approximating 3D CNN conv activations
-        heatmap_3d = np.zeros_like(data, dtype=np.float32)
-        for z in range(1, d - 1):
-            slice_data = data[z]
-            grad_y, grad_x = np.gradient(slice_data)
-            mag = np.sqrt(grad_y**2 + grad_x**2)
-            heatmap_3d[z] = potential_nodule[z] * (1.0 + mag)
-
-        max_val = float(np.max(heatmap_3d))
-        if max_val > 0.0:
-            heatmap_3d = heatmap_3d / max_val
-
-        # Execute trained neural network forward pass when Keras model is loaded
-        nn_pred_distribution = None
-        if self.keras_model is not None:
-            try:
-                from scipy.ndimage import zoom
-                target_shape = self.keras_model.input_shape[1:4] if self.keras_model.input_shape else (28, 28, 28)
-                factors = (target_shape[0] / d, target_shape[1] / h, target_shape[2] / w)
-                resized_data = zoom(data, factors, order=1).astype(np.float32)
-                min_v, max_v = float(np.min(resized_data)), float(np.max(resized_data))
-                if max_v > min_v:
-                    resized_data = (resized_data - min_v) / (max_v - min_v)
-                batch = resized_data[np.newaxis, ..., np.newaxis]
-                nn_pred_distribution = self.keras_model(batch, training=False).numpy()[0]
-                logger.info(f"Trained 3D CNN inferred tensor: top_class={int(np.argmax(nn_pred_distribution))}, score={float(np.max(nn_pred_distribution)):.4f}")
-            except Exception as e:
-                logger.warning(f"Neural forward pass notice: {e}")
-
-        # Classification logits based on volumetric feature representation & neural output
-        lesion_voxel_count = int(np.sum(heatmap_3d > 0.45))
-        if lesion_voxel_count > 10:
-            logits = np.array([-1.5, 0.5, 2.8], dtype=np.float32)
-        elif lesion_voxel_count > 2:
-            logits = np.array([-0.5, 2.2, 0.6], dtype=np.float32)
-        else:
-            logits = np.array([2.5, -0.8, -1.5], dtype=np.float32)
-
-        exp_logits = np.exp(logits - np.max(logits))
-        probs = exp_logits / np.sum(exp_logits)
-
-        probabilities = {
-            self.CLASSES[0]: float(round(probs[0], 4)),
-            self.CLASSES[1]: float(round(probs[1], 4)),
-            self.CLASSES[2]: float(round(probs[2], 4)),
-        }
-
-        return probabilities, heatmap_3d
-
-    def extract_detections_from_heatmap(
-        self,
-        heatmap_3d: np.ndarray,
-        threshold: float = 0.45,
-        pixel_spacing: Optional[List[float]] = None,
-        slice_thickness: float = 1.25,
-    ) -> List[LesionDetection]:
-        """Extracts 3D bounding boxes, centroids, and volumetric metrics from 3D activation heatmap."""
-        if pixel_spacing is None:
-            pixel_spacing = [0.703, 0.703]
-
-        detections: List[LesionDetection] = []
-        d, h, w = heatmap_3d.shape
-        binary_mask = heatmap_3d >= threshold
-
-        if not np.any(binary_mask):
-            return detections
-
-        z_indices, y_indices, x_indices = np.where(binary_mask)
-
-        z_min, z_max = int(np.min(z_indices)), int(np.max(z_indices))
-        y_min, y_max = int(np.min(y_indices)), int(np.max(y_indices))
-        x_min, x_max = int(np.min(x_indices)), int(np.max(x_indices))
-
-        centroid_z = float(np.mean(z_indices))
-        centroid_y = float(np.mean(y_indices))
-        centroid_x = float(np.mean(x_indices))
-
-        voxel_count = len(z_indices)
-        voxel_volume_mm3 = slice_thickness * pixel_spacing[0] * pixel_spacing[1]
-        volume_mm3 = float(round(voxel_count * voxel_volume_mm3, 2))
-
-        # Convert voxel coordinates to physical millimeter space
-        centroid_mm_z = centroid_z * slice_thickness
-        centroid_mm_y = centroid_y * pixel_spacing[0]
-        centroid_mm_x = centroid_x * pixel_spacing[1]
-
-        peak_score = float(np.max(heatmap_3d))
-        malignancy_score = float(round(min(0.98, max(0.50, peak_score * 0.92)), 4))
-
-        detection = LesionDetection(
-            lesion_id=f"LESION-{z_min}_{y_min}_{x_min}",
-            nodule_type="Spiculated Subpleural Pulmonary Nodule",
-            centroid_voxel=Centroid(z=round(centroid_z, 1), y=round(centroid_y, 1), x=round(centroid_x, 1)),
-            centroid_mm=Centroid(z=round(centroid_mm_z, 1), y=round(centroid_mm_y, 1), x=round(centroid_mm_x, 1)),
-            bounding_box_3d=BoundingBox3D(
-                z_min=max(0, z_min - 1),
-                z_max=min(d, z_max + 1),
-                y_min=max(0, y_min - 2),
-                y_max=min(h, y_max + 2),
-                x_min=max(0, x_min - 2),
-                x_max=min(w, x_max + 2),
-            ),
-            volume_mm3=max(12.5, volume_mm3),
-            malignancy_score=malignancy_score,
-            calcification_pattern="Non-calcified (Soft Tissue Attenuation)",
-            spiculation_score=0.88,
-            lobulation_score=0.74,
-        )
-        detections.append(detection)
-        return detections
+HEATMAP_GRID = 16
 
 
-class ModelService:
-    """Singleton service managing the packaged 3D CNN model lifecycle."""
+class ModelNotAvailableError(RuntimeError):
+    """The trained model files are missing or cannot be loaded."""
 
-    _instance = None
 
-    def __new__(cls):
-        if cls._instance is None:
-            cls._instance = super(ModelService, cls).__new__(cls)
-            cls._instance.model = Model3DCNN()
-            cls._instance.is_warmed_up = False
-            cls._instance.warmup_duration_ms = None
-        return cls._instance
+class NoduleClassifier:
+    """Loads the ONNX file and its metrics file, and runs the network."""
+
+    def __init__(self, model_dir: Optional[str] = None):
+        self.model_dir = model_dir or settings.MODEL_DIR
+        self.weights_path = os.path.join(self.model_dir, "nodule_cnn.onnx")
+        self.info_path = os.path.join(self.model_dir, "nodule_cnn_metrics.json")
+        self.session = None
+        self.info: Dict[str, Any] = {}
+        self.load_error: Optional[str] = None
+        self._lock = threading.Lock()
+        self.load()
 
     @property
     def is_loaded(self) -> bool:
-        """Indicates whether the underlying 3D CNN model has been loaded and initialized."""
+        return self.session is not None
+
+    def load(self) -> bool:
+        with self._lock:
+            if self.session is not None:
+                return True
+            try:
+                for path in (self.weights_path, self.info_path):
+                    if not os.path.isfile(path):
+                        raise FileNotFoundError(f"Model file not found: {os.path.basename(path)}")
+                import onnxruntime as ort
+
+                with open(self.info_path, encoding="utf-8") as handle:
+                    info = json.load(handle)
+                options = ort.SessionOptions()
+                options.intra_op_num_threads = 2
+                session = ort.InferenceSession(self.weights_path, options, providers=["CPUExecutionProvider"])
+                self.info, self.session, self.load_error = info, session, None
+                logger.info(f"Loaded {self.name} {self.version} from {self.weights_path}")
+            except Exception as exc:
+                self.load_error = str(exc)
+                logger.error(f"Nodule model is not available: {exc}")
+        return self.is_loaded
+
+    @property
+    def name(self) -> Optional[str]:
+        return self.info.get("model_name")
+
+    @property
+    def version(self) -> Optional[str]:
+        return self.info.get("model_version")
+
+    @property
+    def classes(self) -> List[str]:
+        return list(self.info.get("classes", []))
+
+    @property
+    def threshold(self) -> float:
+        return float(self.info["decision_threshold"])
+
+    def predict(self, crops: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """crops: (batch, 28, 28, 28), values 0-1. Returns malignant scores and activation maps."""
+        if not self.is_loaded and not self.load():
+            raise ModelNotAvailableError(f"The trained nodule model is not available. {self.load_error}")
+        crops = np.asarray(crops, dtype=np.float32)
+        if crops.ndim != 4 or crops.shape[1:] != (CROP_SIZE,) * 3:
+            raise ValueError(f"Expected crops of shape (batch, 28, 28, 28), got {crops.shape}")
+        logits, maps = self.session.run(["malignant_logit", "activation_map"], {"crop": crops[:, None]})
+        return 1.0 / (1.0 + np.exp(-logits)), maps
+
+
+class ModelService:
+    """Keeps one loaded model for the whole process."""
+
+    def __init__(self):
+        self.model = NoduleClassifier()
+        self.is_warmed_up = False
+        self.warmup_duration_ms: Optional[float] = None
+
+    @property
+    def is_loaded(self) -> bool:
         return self.model.is_loaded
 
+    def ensure_available(self) -> None:
+        if not self.model.is_loaded and not self.model.load():
+            raise ModelNotAvailableError(f"The trained nodule model is not available. {self.model.load_error}")
+
     def warmup(self) -> float:
-        """Preloads weights (if needed) and runs a dry-run forward pass to warm runtime kernels."""
-        start_time = time.time()
-        if not self.model.is_loaded:
-            self.model._initialize_or_load_weights()
-
-        dummy_tensor = np.zeros(settings.TARGET_VOLUME_SHAPE, dtype=np.float32)
-        self.model.forward_inference(dummy_tensor)
-
-        duration_ms = round((time.time() - start_time) * 1000.0, 2)
+        start = time.time()
+        self.model.predict(np.zeros((1, CROP_SIZE, CROP_SIZE, CROP_SIZE), dtype=np.float32))
+        self.warmup_duration_ms = round((time.time() - start) * 1000.0, 2)
         self.is_warmed_up = True
-        self.warmup_duration_ms = duration_ms
-        logger.info(f"3D CNN model warmup pass completed in {duration_ms}ms.")
-        return duration_ms
+        return self.warmup_duration_ms
 
-    def run_inference_on_volume(
+    def run_inference(
         self,
-        volume_path: str,
+        volume_hu: np.ndarray,
+        metadata: Dict[str, Any],
         scan_id: int,
         inference_run_id: int,
-        confidence_threshold: float = 0.50,
+        nodule_centre_voxel: Optional[Sequence[float]] = None,
     ) -> Tuple[str, float, RiskLevelEnum, float, InferencePayloadDocument]:
-        """Executes end-to-end 3D CNN model prediction on processed volumetric scan.
+        """Classifies one crop of the volume.
 
-        Returns:
-            primary_prediction: str
-            confidence_score: float
-            risk_level: RiskLevelEnum (LOW, MODERATE, HIGH, CRITICAL)
-            processing_time_ms: float
-            payload_document: InferencePayloadDocument (for MongoDB)
+        Returns prediction, score of the predicted class, risk level, time in ms and the
+        document for MongoDB.
         """
-        start_time = time.time()
-        logger.info(f"Starting 3D CNN inference on scan {scan_id} (run {inference_run_id}) from {volume_path}")
+        start = time.time()
+        self.ensure_available()
+        warnings: List[str] = []
 
-        if not os.path.exists(volume_path):
-            raise FileNotFoundError(f"Processed 3D volume not found at {volume_path}")
+        spacing = [float(metadata["slice_thickness_mm"]), *[float(v) for v in metadata["pixel_spacing"]]]
+        if metadata.get("is_nodule_crop"):
+            spacing = [CROP_SPACING_MM] * 3
+        elif not metadata.get("spacing_from_file"):
+            warnings.append(
+                "The file gave no voxel spacing. A default spacing was assumed, so the size of the crop may be wrong."
+            )
 
-        volume = np.load(volume_path)
+        if metadata.get("is_synthetic"):
+            warnings.insert(0,
+                "The input is a computer-made demo volume, not a patient scan. "
+                "The uploaded file (if any) could not be read as image data. The result has no meaning for a patient.")
 
-        probs, heatmap_3d = self.model.forward_inference(volume)
-        sorted_probs = sorted(probs.items(), key=lambda item: item[1], reverse=True)
-        primary_pred, confidence = sorted_probs[0]
-
-        # Determine clinical risk categorization
-        if primary_pred == "Malignant Suspicion":
-            risk_level = RiskLevelEnum.CRITICAL if confidence > 0.85 else RiskLevelEnum.HIGH
-        elif primary_pred == "Benign Pulmonary Nodule":
-            risk_level = RiskLevelEnum.MODERATE
+        if nodule_centre_voxel is not None:
+            centre, source = tuple(float(v) for v in nodule_centre_voxel), "given_position"
+            if any(not 0 <= c <= n - 1 for c, n in zip(centre, volume_hu.shape)):
+                raise ValueError(f"nodule_center_voxel {list(centre)} is outside the volume {list(volume_hu.shape)}")
+        elif metadata.get("is_nodule_crop"):
+            centre, source = volume_centre(volume_hu.shape), "whole_nodule_crop"
+        elif metadata.get("injected_lesion_voxel"):
+            centre, source = tuple(float(v) for v in metadata["injected_lesion_voxel"]), "demo_nodule_position"
         else:
-            risk_level = RiskLevelEnum.LOW
+            centre, source = volume_centre(volume_hu.shape), "volume_centre"
+            warnings.append(
+                "No nodule position was given, so the centre of the volume was classified. The model does not search "
+                "for nodules. Send nodule_center_voxel (z, y, x) to classify a real nodule."
+            )
 
-        # Extract 3D focal lesion bounding boxes and centroids
-        detections = self.model.extract_detections_from_heatmap(
-            heatmap_3d,
-            threshold=confidence_threshold,
+        crop = extract_crop(volume_hu, centre, spacing)
+        scores, maps = self.model.predict(crop[None])
+        malignant = float(scores[0])
+
+        benign_name, malignant_name = self.model.classes
+        is_malignant = malignant >= self.model.threshold
+        prediction = malignant_name if is_malignant else benign_name
+        malignant = round(malignant, 4)
+        probabilities = {benign_name: round(1.0 - malignant, 4), malignant_name: malignant}
+        # Direct translation of the class for the user interface. It is not a clinical risk score.
+        risk_level = RiskLevelEnum.HIGH if is_malignant else RiskLevelEnum.LOW
+
+        # Class activation map: where the network saw evidence for "malignant", relative
+        # to the strongest place in this crop. Shown on the display volume (32 x 64 x 64).
+        positive = np.maximum(maps[0], 0.0)
+        if positive.max() > 0:
+            positive = positive / positive.max()
+        display_depth = settings.TARGET_VOLUME_SHAPE[1]
+        grid = project_map_to_grid(
+            positive, centre, spacing, volume_hu.shape, (display_depth, HEATMAP_GRID, HEATMAP_GRID)
         )
+        grid = np.clip(grid, 0.0, 1.0)
 
-        # Compute per-slice abnormality scores along axial depth axis
-        d_slices = heatmap_3d.shape[0]
-        slice_scores = [float(round(np.max(heatmap_3d[z]), 4)) for z in range(d_slices)]
-        peak_coords = np.argwhere(heatmap_3d > 0.70).tolist()[:5]
-
-        duration_ms = round((time.time() - start_time) * 1000.0, 2)
-
-        payload_doc = InferencePayloadDocument(
+        duration_ms = round((time.time() - start) * 1000.0, 2)
+        document = InferencePayloadDocument(
             inference_run_id=inference_run_id,
             scan_id=scan_id,
-            model_name=settings.MODEL_NAME,
-            model_version=settings.MODEL_VERSION,
-            class_probabilities=probs,
-            lesion_detections=detections,
-            slice_abnormality_scores=slice_scores,
-            total_lung_volume_cm3=3420.0,
-            total_lesion_volume_mm3=sum(d.volume_mm3 for d in detections),
-            lung_involvement_percentage=round((sum(d.volume_mm3 for d in detections) / (3420.0 * 1000.0)) * 100, 4),
-            saliency_peak_voxels=peak_coords,
-            metadata={
-                "processing_time_ms": duration_ms,
-                "input_tensor_shape": list(volume.shape),
-                "threshold_applied": confidence_threshold,
+            model_name=self.model.name,
+            model_version=self.model.version,
+            class_probabilities=probabilities,
+            slice_abnormality_scores=[round(float(v), 4) for v in grid.max(axis=(1, 2))],
+            heatmap_grids=np.round(grid, 3).astype(float).tolist(),
+            decision_threshold=self.model.threshold,
+            analysed_region={
+                "source": source,
+                "center_voxel": {"z": centre[0], "y": centre[1], "x": centre[2]},
+                "size_mm": [CROP_SIZE * CROP_SPACING_MM] * 3,
+                "spacing_mm": spacing,
+                "volume_shape": list(volume_hu.shape),
             },
+            is_synthetic_input=bool(metadata.get("is_synthetic")),
+            warnings=warnings,
+            metadata={"processing_time_ms": duration_ms, "input_tensor_shape": [1, 1, *crop.shape]},
         )
-
-        logger.info(
-            f"3D CNN Inference completed in {duration_ms}ms: {primary_pred} "
-            f"({confidence*100:.1f}%), {len(detections)} lesions detected."
-        )
-
-        return primary_pred, confidence, risk_level, duration_ms, payload_doc
+        logger.info(f"Scan {scan_id}: {prediction} (malignant score {malignant:.3f}, region {source}, {duration_ms} ms)")
+        return prediction, probabilities[prediction], risk_level, duration_ms, document
 
 
 model_service = ModelService()

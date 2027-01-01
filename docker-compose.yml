@@ -15,8 +15,6 @@ services:
       - DATABASE_URL=postgresql://postgres:postgrespassword@postgres:5432/medvision_db
       - MONGODB_URL=mongodb://root:mongopassword@mongodb:27017
       - MONGODB_DATABASE=medvision_metadata
-      - MODEL_NAME=MedNet-3D-CNN
-      - MODEL_VERSION=v1.2.0
     volumes:
       - backend_uploads:/app/data/uploads
       - backend_processed:/app/data/processed

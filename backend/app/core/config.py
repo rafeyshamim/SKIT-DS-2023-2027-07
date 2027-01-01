@@ -54,21 +54,13 @@ class Settings(BaseSettings):
     MONGODB_DATABASE: str = os.getenv("MONGODB_DATABASE", "medvision_metadata")
 
     # 3D CNN Model Configuration & Hyperparameters
-    MODEL_NAME: str = os.getenv("MODEL_NAME", "MedNet-3D-CNN")
-    MODEL_VERSION: str = os.getenv("MODEL_VERSION", "v1.2.0")
-    MODEL_WEIGHTS_PATH: str = os.getenv("MODEL_WEIGHTS_PATH", os.path.join(BASE_DIR, "models", "weights"))
+    # Name, version, classes and threshold of the model come from its metrics file in MODEL_DIR.
+    MODEL_DIR: str = os.getenv("MODEL_DIR", os.path.join(BASE_DIR, "app", "model_files"))
     MODEL_DEVICE: str = os.getenv("MODEL_DEVICE", "cpu")
 
-    # Volumetric Input Specification: (Channels, Depth, Height, Width)
+    # Preview volume for the viewer (not the model input): (Channels, Depth, Height, Width)
     TARGET_VOLUME_SHAPE: Tuple[int, int, int, int] = (1, 32, 64, 64)
     DEFAULT_CONFIDENCE_THRESHOLD: float = float(os.getenv("DEFAULT_CONFIDENCE_THRESHOLD", "0.45"))
-
-    # Diagnostic Classification Labels
-    MODEL_CLASSES: List[str] = [
-        "Normal / No Nodule",
-        "Benign Pulmonary Nodule",
-        "Malignant Suspicion",
-    ]
 
     # CORS Allowed Origins
     CORS_ORIGINS: List[str] = ["*"]
@@ -80,20 +72,9 @@ class Settings(BaseSettings):
             extra="ignore"
         )
 
-    def get_model_checkpoint_candidates(self) -> List[str]:
-        """Returns prioritized list of candidate filesystem paths to search for trained model weights."""
-        return [
-            os.path.join(self.PROJECT_ROOT, "models", "checkpoints", "best_model.keras"),
-            os.path.join(self.BASE_DIR, "models", "checkpoints", "best_model.keras"),
-            os.path.join(self.BASE_DIR, "models", "exported", "model.keras"),
-            os.path.join(self.MODEL_WEIGHTS_PATH, "best_model.keras"),
-            os.path.join(self.MODEL_WEIGHTS_PATH, "model.keras"),
-        ]
-
 
 settings = Settings()
 
 # Ensure runtime directories exist
 os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
 os.makedirs(settings.PROCESSED_DIR, exist_ok=True)
-os.makedirs(settings.MODEL_WEIGHTS_PATH, exist_ok=True)

@@ -3,18 +3,16 @@
 Manages the prediction lifecycle:
 1. Preprocessing verification & volumetric tensor preparation.
 2. Relational state tracking via InferenceRun in PostgreSQL (QUEUED -> RUNNING -> COMPLETED / FAILED).
-3. 3D CNN volumetric forward pass, diagnostic classification, and pulmonary nodule localization.
-4. NoSQL document persistence of 3D spatial detections, centroids, and slice heatmaps in MongoDB.
+3. Benign / malignant classification of one nodule crop with the trained 3D CNN (no detection).
+4. NoSQL document persistence of scores, the analysed region and activation maps in MongoDB.
 5. Dual-database cross-referencing and interactive PACS slice heatmap overlays.
 """
 
 import os
 from typing import Any, Dict, List, Optional
-import numpy as np
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.core.logging import logger
 from app.core.utils import get_utc_now
 from app.db.mongo import get_mongo
@@ -27,7 +25,12 @@ from app.schemas.inference import (
     InferenceTriggerRequest,
 )
 from app.services.dicom_processor import dicom_processor
-from app.services.model_service import model_service
+from app.services.model_service import (
+    MODEL_SCOPE,
+    PLACEHOLDER_MODEL_VERSION,
+    ModelNotAvailableError,
+    model_service,
+)
 from app.services.storage_service import storage_service
 
 router = APIRouter()
@@ -58,6 +61,14 @@ def _format_inference_response(
     probs = mongo_doc.get("class_probabilities", {})
     slice_scores = mongo_doc.get("slice_abnormality_scores", [])
 
+    is_placeholder = run.model_version == PLACEHOLDER_MODEL_VERSION
+    warnings = list(mongo_doc.get("warnings", []))
+    if is_placeholder:
+        warnings.append(
+            "This run was stored before a trained model was available. Its values are placeholders. "
+            "Please run the inference again."
+        )
+
     status_val = run.status.value if isinstance(run.status, InferenceStatusEnum) else str(run.status)
     risk_val = (
         run.risk_level.value
@@ -69,21 +80,26 @@ def _format_inference_response(
         "id": run.id,
         "scan_id": run.scan_id,
         "patient_id": patient_id,
-        "model_name": run.model_name or settings.MODEL_NAME,
-        "model_version": run.model_version or settings.MODEL_VERSION,
+        "model_name": run.model_name,
+        "model_version": run.model_version,
         "status": status_val,
         "primary_prediction": run.primary_prediction,
         "confidence_score": run.confidence_score,
         "risk_level": risk_val,
         "processing_time_ms": run.processing_time_ms,
         "class_probabilities": probs,
-        "lesions_detected_count": len(lesions),
+        "decision_threshold": mongo_doc.get("decision_threshold"),
+        "analysed_region": mongo_doc.get("analysed_region"),
+        "is_synthetic_input": bool(mongo_doc.get("is_synthetic_input", False)),
+        "model_scope": "" if is_placeholder else MODEL_SCOPE,
+        "warnings": warnings,
+        "lesions_detected_count": len(lesions) if lesions else None,
         "lesions": lesions,
         "slice_abnormality_scores": slice_scores,
         "volumetric_metrics": {
-            "total_lung_volume_cm3": mongo_doc.get("total_lung_volume_cm3", 3420.0),
-            "total_lesion_volume_mm3": mongo_doc.get("total_lesion_volume_mm3", 0.0),
-            "lung_involvement_percentage": mongo_doc.get("lung_involvement_percentage", 0.0),
+            "total_lung_volume_cm3": mongo_doc.get("total_lung_volume_cm3"),
+            "total_lesion_volume_mm3": mongo_doc.get("total_lesion_volume_mm3"),
+            "lung_involvement_percentage": mongo_doc.get("lung_involvement_percentage"),
         },
         "started_at": run.started_at,
         "completed_at": run.completed_at,
@@ -107,7 +123,8 @@ def predict_scan(
     """Executes 3D CNN volumetric inference and persists deliverables across databases.
 
     - **PostgreSQL**: Records `InferenceRun` row (status, prediction, confidence score, risk category).
-    - **MongoDB**: Inserts `InferencePayloadDocument` (3D bounding boxes, centroids, slice abnormality scores).
+    - **MongoDB**: Inserts `InferencePayloadDocument` (scores, analysed region, activation map).
+    - Returns 503 if the trained model files are missing.
     """
     scan = db.query(CTScan).filter(CTScan.id == scan_id).first()
     if not scan:
@@ -115,6 +132,12 @@ def predict_scan(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"CT Scan ID {scan_id} not found.",
         )
+
+    # No trained model -> clear error, never a made-up result
+    try:
+        model_service.ensure_available()
+    except ModelNotAvailableError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
 
     # 1. Verify 3D volumetric preprocessing
     if not scan.processed_volume_path or not os.path.exists(scan.processed_volume_path):
@@ -129,8 +152,8 @@ def predict_scan(
     # 2. Initialize and commit pending InferenceRun in PostgreSQL
     run = InferenceRun(
         scan_id=scan.id,
-        model_name=settings.MODEL_NAME,
-        model_version=settings.MODEL_VERSION,
+        model_name=model_service.model.name,
+        model_version=model_service.model.version,
         status=InferenceStatusEnum.RUNNING.value,
         started_at=get_utc_now(),
     )
@@ -139,12 +162,17 @@ def predict_scan(
     db.refresh(run)
 
     try:
-        # 3. Execute 3D CNN forward pass & nodule localization
-        primary_pred, confidence, risk_level, duration_ms, payload_doc = model_service.run_inference_on_volume(
-            volume_path=scan.processed_volume_path,
+        # 3. Classify the nodule crop. The crop is cut from the original volume, because the
+        #    processed 32x64x64 volume is only a small preview for the viewer.
+        source_path = storage_service.extract_zip_if_needed(scan.file_path, scan.scan_uid)
+        volume_hu, volume_metadata = dicom_processor.load_and_reconstruct_volume(source_path, scan.scan_uid)
+        centre = request.nodule_center_voxel
+        primary_pred, confidence, risk_level, duration_ms, payload_doc = model_service.run_inference(
+            volume_hu=volume_hu,
+            metadata=volume_metadata,
             scan_id=scan.id,
             inference_run_id=run.id,
-            confidence_threshold=request.confidence_threshold,
+            nodule_centre_voxel=(centre.z, centre.y, centre.x) if centre else None,
         )
 
         # 4. Insert rich spatial payload into MongoDB
@@ -171,6 +199,10 @@ def predict_scan(
             db.commit()
         except Exception:
             db.rollback()
+        if isinstance(e, ModelNotAvailableError):
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e))
+        if isinstance(e, ValueError):
+            raise HTTPException(status_code=422, detail=str(e))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"3D CNN Inference failed: {str(e)}",
@@ -214,6 +246,7 @@ def get_latest_inference_for_scan(scan_id: int, db: Session = Depends(get_db)):
         .filter(
             InferenceRun.scan_id == scan_id,
             InferenceRun.status == InferenceStatusEnum.COMPLETED.value,
+            InferenceRun.model_version != PLACEHOLDER_MODEL_VERSION,
         )
         .order_by(InferenceRun.id.desc())
         .first()
@@ -264,7 +297,7 @@ def list_inference_runs_for_scan(scan_id: int, db: Session = Depends(get_db)):
     summary="Get Axial Slice Heatmap & Coordinates",
 )
 def get_slice_heatmap(scan_id: int, slice_idx: int, db: Session = Depends(get_db)):
-    """Returns normalized 16x16 Grad-CAM heatmap matrix and lesion indicators for a specific axial slice."""
+    """Returns the 16x16 class activation map of one axial slice (0 outside the analysed crop)."""
     scan = db.query(CTScan).filter(CTScan.id == scan_id).first()
     if not scan:
         raise HTTPException(
@@ -277,6 +310,7 @@ def get_slice_heatmap(scan_id: int, slice_idx: int, db: Session = Depends(get_db
         .filter(
             InferenceRun.scan_id == scan_id,
             InferenceRun.status == InferenceStatusEnum.COMPLETED.value,
+            InferenceRun.model_version != PLACEHOLDER_MODEL_VERSION,
         )
         .order_by(InferenceRun.id.desc())
         .first()
@@ -308,32 +342,9 @@ def get_slice_heatmap(scan_id: int, slice_idx: int, db: Session = Depends(get_db
 
     abnormality_score = slice_scores[slice_idx] if slice_idx < len(slice_scores) else 0.0
 
-    # Locate lesions intersecting this specific axial slice
-    lesions_on_slice = []
-    center_y, center_x = 7.5, 7.5  # Default center for 16x16 grid
-    all_lesions = doc.get("lesion_detections", [])
-
-    for lesion in all_lesions:
-        bbox = lesion.get("bounding_box_3d", {})
-        z_min = bbox.get("z_min", 0)
-        z_max = bbox.get("z_max", 31)
-        if z_min <= slice_idx <= z_max:
-            lesions_on_slice.append(lesion)
-            centroid = lesion.get("centroid_voxel", {})
-            if centroid:
-                # Scale from 64x64 volume spatial domain to 16x16 heatmap grid
-                center_y = (centroid.get("y", 32) / 64.0) * 16.0
-                center_x = (centroid.get("x", 32) / 64.0) * 16.0
-
-    # Generate 16x16 normalized Grad-CAM attention heatmap grid with Gaussian falloff
-    grid = []
-    for r in range(16):
-        row = []
-        for c in range(16):
-            dist_sq = (r - center_y) ** 2 + (c - center_x) ** 2
-            val = abnormality_score * float(np.exp(-dist_sq / 18.0))
-            row.append(round(float(np.clip(val, 0.0, 1.0)), 3))
-        grid.append(row)
+    # Class activation map that was computed with the prediction
+    grids = doc.get("heatmap_grids", [])
+    grid = grids[slice_idx] if slice_idx < len(grids) else [[0.0] * 16 for _ in range(16)]
 
     return {
         "scan_id": scan_id,
@@ -341,6 +352,6 @@ def get_slice_heatmap(scan_id: int, slice_idx: int, db: Session = Depends(get_db
         "slice_index": slice_idx,
         "total_slices": total_slices,
         "abnormality_score": abnormality_score,
-        "lesions_on_slice": lesions_on_slice,
+        "lesions_on_slice": [],
         "normalized_heatmap_grid": grid,
     }

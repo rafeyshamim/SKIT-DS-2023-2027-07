@@ -13,6 +13,14 @@ from app.core.config import settings
 from app.models.nosql.inference_payload import LesionDetection
 
 
+class NoduleCenter(BaseModel):
+    """Voxel position (z = slice, y = row, x = column) in the uploaded volume."""
+
+    z: float = Field(..., ge=0)
+    y: float = Field(..., ge=0)
+    x: float = Field(..., ge=0)
+
+
 class InferenceTriggerRequest(BaseModel):
     """Request payload to trigger 3D CNN inference on a preprocessed CT scan."""
 
@@ -20,11 +28,17 @@ class InferenceTriggerRequest(BaseModel):
         default=settings.DEFAULT_CONFIDENCE_THRESHOLD,
         ge=0.0,
         le=1.0,
-        description="Minimum confidence threshold (0.0 to 1.0) for pulmonary nodule reporting.",
+        description="Kept so that existing clients work. It has no effect: the decision threshold "
+        "belongs to the model and is returned as decision_threshold.",
+    )
+    nodule_center_voxel: Optional[NoduleCenter] = Field(
+        default=None,
+        description="Centre of the nodule in voxels of the uploaded volume. Without it, the centre of a full "
+        "scan is classified and the answer contains a warning.",
     )
     run_gradcam_saliency: bool = Field(
         default=True,
-        description="Whether to compute 3D Grad-CAM attention/saliency maps.",
+        description="Kept so that existing clients work. The activation map is always computed.",
     )
 
     model_config = ConfigDict(
@@ -32,6 +46,7 @@ class InferenceTriggerRequest(BaseModel):
             "example": {
                 "confidence_threshold": 0.45,
                 "run_gradcam_saliency": True,
+                "nodule_center_voxel": {"z": 60, "y": 210, "x": 145},
             }
         }
     )
@@ -50,20 +65,20 @@ class InferenceTriggerResponse(BaseModel):
 
 
 class VolumetricMetrics(BaseModel):
-    """Quantified volumetric measurements of thoracic anatomy and detected lesions."""
+    """Volume measurements. A value of None means: not measured."""
 
-    total_lung_volume_cm3: float = Field(
-        default=3420.0,
+    total_lung_volume_cm3: Optional[float] = Field(
+        default=None,
         ge=0.0,
         description="Total segmented lung volume in cm³.",
     )
-    total_lesion_volume_mm3: float = Field(
-        default=0.0,
+    total_lesion_volume_mm3: Optional[float] = Field(
+        default=None,
         ge=0.0,
         description="Aggregate volume of detected pulmonary nodules in mm³.",
     )
-    lung_involvement_percentage: float = Field(
-        default=0.0,
+    lung_involvement_percentage: Optional[float] = Field(
+        default=None,
         ge=0.0,
         le=100.0,
         description="Percentage of lung parenchymal volume affected.",
@@ -85,11 +100,12 @@ class InferenceResultResponse(BaseModel):
         None,
         ge=0.0,
         le=1.0,
-        description="Primary classification confidence score (0.0 to 1.0).",
+        description="Model score of the predicted class (0.0 to 1.0). It can be below 0.5, "
+        "because the decision threshold is not 0.5.",
     )
     risk_level: Optional[str] = Field(
         None,
-        description="Clinical risk categorization (LOW, MODERATE, HIGH, CRITICAL).",
+        description="LOW for Benign, HIGH for Malignant. Not a clinical risk score.",
     )
     processing_time_ms: Optional[float] = Field(
         None,
@@ -99,20 +115,29 @@ class InferenceResultResponse(BaseModel):
 
     class_probabilities: Dict[str, float] = Field(
         default_factory=dict,
-        description="Normalized softmax probability distribution across diagnostic classes.",
+        description="Model scores for Benign and Malignant (sum = 1). Not calibrated probabilities.",
     )
-    lesions_detected_count: int = Field(
-        default=0,
+    decision_threshold: Optional[float] = Field(
+        None, description="Malignant score from which the prediction is 'Malignant'."
+    )
+    analysed_region: Optional[Dict[str, Any]] = Field(
+        None, description="Which part of the volume was given to the model."
+    )
+    is_synthetic_input: bool = Field(False, description="True if the volume is a computer-made demo volume.")
+    model_scope: str = Field("", description="What the model can and cannot do.")
+    warnings: List[str] = Field(default_factory=list, description="Limits of this result, in plain words.")
+    lesions_detected_count: Optional[int] = Field(
+        default=None,
         ge=0,
-        description="Total number of suspicious focal lesions detected.",
+        description="Number of detected lesions. None = not measured (the model is not a detector).",
     )
     lesions: List[LesionDetection] = Field(
         default_factory=list,
-        description="List of detected 3D pulmonary lesions with spatial coordinates.",
+        description="Detected lesions. Empty, because the current model is not a detector.",
     )
     slice_abnormality_scores: List[float] = Field(
         default_factory=list,
-        description="Per-slice axial abnormality scores (0.0 to 1.0) for interactive DICOM scrubber.",
+        description="Highest activation map value per display slice (relative, 0.0 to 1.0). Not a probability.",
     )
     volumetric_metrics: VolumetricMetrics = Field(
         default_factory=VolumetricMetrics,
@@ -174,7 +199,7 @@ class HeatmapSliceResponse(BaseModel):
         ...,
         ge=0.0,
         le=1.0,
-        description="Model abnormality index (0.0 to 1.0) for this specific slice.",
+        description="Highest activation map value on this slice (relative, 0.0 to 1.0).",
     )
     lesions_on_slice: List[Dict[str, Any]] = Field(
         default_factory=list,
@@ -182,7 +207,7 @@ class HeatmapSliceResponse(BaseModel):
     )
     normalized_heatmap_grid: List[List[float]] = Field(
         ...,
-        description="16x16 normalized Grad-CAM attention matrix (values in 0.0 to 1.0) for PACS rendering.",
+        description="16x16 class activation map (values in 0.0 to 1.0) for PACS rendering.",
     )
 
     @field_validator("normalized_heatmap_grid")

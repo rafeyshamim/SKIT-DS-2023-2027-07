@@ -82,18 +82,19 @@ export async function fetchScanMesh3d(scanId, isoThreshold = 0.25, maxPoints = 2
   return await res.json();
 }
 
-export async function triggerInference(scanId, confidenceThreshold = 0.45) {
+export async function triggerInference(scanId, confidenceThreshold = 0.45, noduleCenter = null) {
   const res = await fetch(`${API_BASE}/inference/scans/${scanId}/predict`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       confidence_threshold: confidenceThreshold,
-      run_gradcam_saliency: true
+      run_gradcam_saliency: true,
+      ...(noduleCenter ? { nodule_center_voxel: noduleCenter } : {})
     }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Inference failed');
+    throw new Error(typeof err.detail === 'string' ? err.detail : 'Inference failed');
   }
   return await res.json();
 }
@@ -110,7 +111,7 @@ export async function fetchSliceHeatmap(scanId, sliceIdx = 16) {
   return await res.json();
 }
 
-export async function generateClinicalReport(scanId, runId, doctorName = 'Dr. Elena Rostova, MD') {
+export async function generateClinicalReport(scanId, runId, doctorName = 'Not reviewed by a radiologist') {
   const res = await fetch(`${API_BASE}/reports/generate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

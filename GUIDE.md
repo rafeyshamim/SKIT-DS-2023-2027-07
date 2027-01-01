@@ -76,7 +76,7 @@ python main.py train --config config/config.yaml
 ```
 
 ### Evaluate the Model
-Evaluate the pre-trained model:
+Evaluate the model that you trained in the step before (the repository has no pre-trained Keras model):
 ```bash
 python main.py evaluate --config config/config.yaml
 ```

@@ -39,16 +39,16 @@ def test_full_pipeline():
     })
     assert r.status_code == 200, f"Inference failed: {r.text}"
     result = r.json()
-    print(f"   Diagnosis: {result['primary_prediction']}")
+    print(f"   Prediction: {result['primary_prediction']}")
     print(f"   Confidence: {result['confidence_score'] * 100:.1f}%")
     print(f"   Risk Category: {result['risk_level']}")
-    print(f"   Lesions Detected: {result['lesions_detected_count']}")
+    print(f"   Analysed region: {result['analysed_region']['source']}")
 
-    print("6. Generating Fleischner Society Diagnostic Report...")
+    print("6. Generating Report...")
     r = requests.post(f"{BASE_URL}/reports/generate", json={
         "scan_id": scan_id,
         "inference_run_id": result["id"],
-        "radiologist_name": "Dr. Elena Rostova, MD"
+        "radiologist_name": "Not reviewed by a radiologist"
     })
     assert r.status_code in (200, 201), f"Report generation failed: {r.text}"
     rep = r.json()

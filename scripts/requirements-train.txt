@@ -1,0 +1,9 @@
+# Only needed to train the model again. The backend does not need PyTorch.
+# CPU build: pip install torch --index-url https://download.pytorch.org/whl/cpu
+torch>=2.4
+onnx>=1.16
+onnxscript>=0.1
+onnxruntime>=1.18
+scikit-learn>=1.3
+numpy>=1.26
+scipy>=1.12

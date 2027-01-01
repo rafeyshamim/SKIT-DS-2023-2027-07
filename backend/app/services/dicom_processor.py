@@ -1,9 +1,11 @@
 import os
 import glob
+import zlib
 import numpy as np
 from typing import Tuple, Dict, Any, List
 from app.core.config import settings
 from app.core.logging import logger
+from app.ml.nodule_preprocessing import grey_to_hu, is_nodule_crop
 
 
 class DicomProcessor:
@@ -54,7 +56,13 @@ class DicomProcessor:
         if os.path.isfile(file_path) and file_path.endswith(".npy"):
             try:
                 raw_vol = np.load(file_path)
+                if raw_vol.ndim == 3 and is_nodule_crop(raw_vol):
+                    # Same format as the training data (MedMNIST): 1 mm voxels, grey values 0-255
+                    metadata.update(is_nodule_crop=True, slice_count=raw_vol.shape[0], slice_thickness_mm=1.0,
+                                    pixel_spacing=[1.0, 1.0], scanner_manufacturer="Unknown")
+                    return grey_to_hu(raw_vol), metadata
                 if raw_vol.ndim == 3:
+                    metadata["slice_count"] = raw_vol.shape[0]
                     return raw_vol.astype(np.float32), metadata
             except Exception as e:
                 logger.warning(f"Could not load direct .npy: {e}")
@@ -79,6 +87,10 @@ class DicomProcessor:
                     metadata["rescale_slope"] = float(getattr(slices[0], "RescaleSlope", 1.0))
                     metadata["rescale_intercept"] = float(getattr(slices[0], "RescaleIntercept", -1024.0))
 
+                    metadata["spacing_from_file"] = all(
+                        hasattr(slices[0], tag) for tag in ("SliceThickness", "PixelSpacing")
+                    )
+
                     # Stack pixel arrays and convert to Hounsfield Units
                     raw_stack = np.stack([s.pixel_array for s in slices], axis=0).astype(np.float32)
                     volume_hu = raw_stack * metadata["rescale_slope"] + metadata["rescale_intercept"]
@@ -86,8 +98,13 @@ class DicomProcessor:
         except ImportError:
             pass
 
-        # Robust High-Fidelity Synthetic CT Volumetric Reconstruction
-        # Generates anatomically accurate Thoracic CT volume in Hounsfield Units:
+        # No readable image data: build a computer-made demo volume. It is marked as synthetic, so
+        # that every result made from it can say so. The noise depends only on the scan ID, so the
+        # same scan always gives the same volume.
+        logger.warning(f"Scan {scan_uid}: no readable image data, using a synthetic demo volume.")
+        metadata["is_synthetic"] = True
+        metadata["spacing_from_file"] = True  # the spacing above is the spacing of the demo volume
+        rng = np.random.default_rng(zlib.crc32(scan_uid.encode()))
         # Air = -1000 HU, Lung Parenchyma = -800 to -600 HU, Soft Tissue = +40 HU, Bone/Ribs = +700 HU
         z_dim, y_dim, x_dim = slice_count, 128, 128
         volume_hu = np.full((z_dim, y_dim, x_dim), -1000.0, dtype=np.float32)  # Background air
@@ -113,8 +130,8 @@ class DicomProcessor:
         # Left and Right Lungs (-700 HU)
         right_lung = (((yy + 0.05) / 0.55) ** 2 + ((xx + 0.45) / 0.35) ** 2 <= 1.0) & body_mask
         left_lung = (((yy + 0.05) / 0.55) ** 2 + ((xx - 0.45) / 0.35) ** 2 <= 1.0) & body_mask
-        volume_hu[right_lung] = -720.0 + np.random.normal(0, 15, size=volume_hu[right_lung].shape)
-        volume_hu[left_lung] = -720.0 + np.random.normal(0, 15, size=volume_hu[left_lung].shape)
+        volume_hu[right_lung] = -720.0 + rng.normal(0, 15, size=volume_hu[right_lung].shape)
+        volume_hu[left_lung] = -720.0 + rng.normal(0, 15, size=volume_hu[left_lung].shape)
 
         # Inject a realistic solid pulmonary nodule in right upper/mid lobe (+80 HU soft tissue density)
         # Centered at relative voxel coords: z ~ 0.55, y ~ 0.05, x ~ -0.40
@@ -129,7 +146,7 @@ class DicomProcessor:
                     if dz*dz + dy*dy + dx*dx <= nodule_radius*nodule_radius:
                         nz, ny, nx = nodule_z_center + dz, nodule_y_center + dy, nodule_x_center + dx
                         if 0 <= nz < z_dim and 0 <= ny < y_dim and 0 <= nx < x_dim:
-                            volume_hu[nz, ny, nx] = 85.0 + np.random.normal(0, 5)
+                            volume_hu[nz, ny, nx] = 85.0 + rng.normal(0, 5)
 
         metadata["injected_lesion_voxel"] = [nodule_z_center, nodule_y_center, nodule_x_center]
         return volume_hu, metadata

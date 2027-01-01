@@ -12,20 +12,16 @@ def render():
             st.rerun()
         return
 
-    # Mocking or fetching results
     st.subheader("Analysis Report")
-    
-    # In a real app, we would load `analyzer.analyze(...)` result here.
-    # For now, let's use the mock session state or static data to demonstrate flow.
-    result = st.session_state.get("analysis_result", {
-        "predicted_class_label": "Benign / Normal",
-        "confidence": 0.89,
-        "above_threshold": True,
-        "probabilities": {
-            "Benign / Normal": 0.89,
-            "Malignant": 0.11
-        }
-    })
+
+    # Only a real result is shown. This page is not connected to the model yet.
+    result = st.session_state.get("analysis_result")
+    if not result:
+        st.info("No analysis result is available for this scan.")
+        if st.button("← Back to Viewer"):
+            st.session_state.stage = "viewer"
+            st.rerun()
+        return
 
     col1, col2, col3 = st.columns(3)
     col1.metric("Predicted Class", result["predicted_class_label"])
