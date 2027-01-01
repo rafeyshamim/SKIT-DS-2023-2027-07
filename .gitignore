@@ -88,3 +88,4 @@ test_medvision.db
 __pycache__/
 .venv/
 venv/
+node_modules/

@@ -1,4 +1,5 @@
 import os
+import sys
 import json
 from datetime import datetime, timezone
 from typing import Dict, Any
@@ -217,11 +218,7 @@ def run_background_train_task(epochs: int = 5):
         
         # Execute training pipeline
         import subprocess
-        python_exe = os.path.join(root_dir, "venv", "Scripts", "python.exe")
-        if not os.path.exists(python_exe):
-            python_exe = "python"
-            
-        cmd = [python_exe, "main.py", "train", "--epochs", str(epochs)]
+        cmd = [sys.executable, "main.py", "train", "--epochs", str(epochs)]
         result = subprocess.run(cmd, cwd=root_dir, capture_output=True, text=True)
         
         if result.returncode == 0:
@@ -233,7 +230,7 @@ def run_background_train_task(epochs: int = 5):
                 raise RuntimeError("Training completed but did not produce a new training history file.")
         else:
             training_state["status"] = "ERROR"
-            training_state["message"] = f"Training exited with code {result.returncode}: {result.stderr[:200]}"
+            training_state["message"] = f"Training exited with code {result.returncode}: {result.stderr.strip()[-300:]}"
     except Exception as e:
         training_state["status"] = "ERROR"
         training_state["message"] = str(e)

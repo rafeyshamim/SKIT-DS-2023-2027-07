@@ -15,6 +15,9 @@ Input format expected:
 import os
 from typing import Dict, Optional, Tuple
 
+import matplotlib
+
+matplotlib.use("Agg")  # files only; window toolkits crash in the threads of the web server
 import matplotlib.pyplot as plt
 import numpy as np
 
