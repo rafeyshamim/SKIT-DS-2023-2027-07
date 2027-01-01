@@ -19,10 +19,10 @@ from app.core.logging import logger
 router = APIRouter()
 
 
-@router.post("/generate", response_model=ReportResponse, status_code=status.HTTP_201_CREATED, summary="Generate Structured Clinical Diagnostic Report")
+@router.post("/generate", response_model=ReportResponse, status_code=status.HTTP_201_CREATED, summary="Generate Report Text")
 def generate_report(report_in: ReportCreate, db: Session = Depends(get_db)):
     """
-    Generates an automated, structured radiological diagnostic report
+    Generates an automatic report text (not a diagnosis)
     synthesizing patient history, CT scan parameters, and 3D CNN inference outputs.
     """
     scan = db.query(CTScan).filter(CTScan.id == report_in.scan_id).first()
@@ -68,7 +68,7 @@ def generate_report(report_in: ReportCreate, db: Session = Depends(get_db)):
             findings=report_in.findings or generated["findings"],
             impression=report_in.impression or generated["impression"],
             recommendations=report_in.recommendations or generated["recommendations"],
-            status=ReportStatusEnum.FINALIZED.value
+            status=ReportStatusEnum.DRAFT.value  # only a person can finalize it
         )
         db.add(report)
         db.commit()
@@ -96,7 +96,7 @@ def get_reports_by_scan(scan_id: int, db: Session = Depends(get_db)):
     return {"total": len(reports), "items": reports}
 
 
-@router.put("/{report_id}", response_model=ReportResponse, summary="Update / Finalize Clinical Report")
+@router.put("/{report_id}", response_model=ReportResponse, summary="Update / Finalize Report")
 def update_report(report_id: int, report_update: ReportUpdate, db: Session = Depends(get_db)):
     report = db.query(Report).filter(Report.id == report_id).first()
     if not report:

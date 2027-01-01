@@ -49,11 +49,11 @@ api_router.include_router(
     tags=["3D CNN Model Inference"],
 )
 
-# 5. Clinical Diagnostic Reporting & Radiologist Workstation
+# 5. Report Texts
 api_router.include_router(
     reports.router,
     prefix="/reports",
-    tags=["Clinical Diagnostic Reports"],
+    tags=["Reports"],
 )
 
 # 6. Model Training & Continuous Learning Pipelines

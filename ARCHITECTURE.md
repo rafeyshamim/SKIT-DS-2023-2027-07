@@ -1,4 +1,6 @@
-# MedVision 3D CT Diagnostic Backend - System Architecture & Design
+# MedVision 3D CT Backend - System Architecture & Design
+
+> **Research and education tool, not for medical use.** It is not tested or approved for patients, and its output is not a diagnosis.
 
 ## 1. Executive Architecture Overview
 
@@ -72,7 +74,7 @@ flowchart TD
   - `patients`: Demographics, Medical Record Numbers (MRN), contact information, clinical histories.
   - `ct_scans`: Metadata indices, file storage paths, voxel dimensional parameters, processing lifecycle state.
   - `inference_runs`: Model versioning, run execution timestamps, categorical findings, confidence scores, risk categories, runtime latencies.
-  - `reports`: Clinical diagnostic reports, radiologist signatures, sign-off timestamps.
+  - `reports`: Automatic report texts, name of the reviewer, status.
 - **Referential Integrity**: Foreign key constraints with cascading deletes ensure orphan-free medical records.
 
 ### C. MongoDB (NoSQL Document Store)
@@ -83,7 +85,7 @@ flowchart TD
 
 ### D. Docker & Container Orchestration
 - **Reproducibility**: Guarantees identical C-extensions, CUDA/CPU math libraries, and Python runtime across staging and production.
-- **Security & Compliance**: Runs as a non-root system user (`medvision`) adhering to healthcare security standards (HIPAA / GDPR).
+- **Security**: Runs as a non-root system user (`medvision`). There is no login, no audit log and no encryption yet, so do not store data of real patients. No HIPAA / GDPR check was done.
 - **Service Isolation**: Decouples API services, PostgreSQL, MongoDB, and Redis into separate network-isolated containers with internal health checks.
 
 ---
@@ -127,8 +129,8 @@ sequenceDiagram
     API->>PG: Fetch Patient, Scan, and InferenceRun
     API->>Mongo: Fetch inference document
     API->>API: Write the report text from computed values
-    API->>PG: Save Clinical Report (Status: FINALIZED)
-    API-->>Clinician: 201 Created (Diagnostic Report)
+    API->>PG: Save report text (Status: DRAFT)
+    API-->>Clinician: 201 Created (report text)
 ```
 
 ---

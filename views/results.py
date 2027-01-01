@@ -2,7 +2,7 @@ import streamlit as st
 
 def render():
     st.title("Disease Analysis Results")
-    st.caption("AI-Powered diagnosis and confidence scoring.")
+    st.caption("Research and education tool. The output is not a diagnosis.")
 
     scan_id = st.session_state.get("scan_id")
     if not scan_id:

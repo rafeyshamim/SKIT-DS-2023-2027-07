@@ -1,1 +1,1 @@
-"""MedVision 3D CT Diagnostic Backend Application Package"""
+"""MedVision 3D CT Backend Application Package"""

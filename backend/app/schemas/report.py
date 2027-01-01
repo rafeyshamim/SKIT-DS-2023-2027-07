@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class ReportCreate(BaseModel):
     scan_id: int = Field(..., description="ID of the CT scan")
     inference_run_id: Optional[int] = Field(None, description="Optional associated inference run ID")
-    radiologist_name: str = Field("Dr. AI Diagnostic System, M.D.", description="Reporting physician/system")
+    radiologist_name: str = Field("Not reviewed by a radiologist", max_length=128, description="Name of the person who reviewed the report")
     clinical_history: Optional[str] = Field(None, description="Patient clinical indication (if omitted, taken from the patient record)")
     technique: Optional[str] = Field(None, description="Scan protocol description (if omitted, a neutral text is used)")
     findings: Optional[str] = Field(None, description="Detailed radiological findings (if omitted, auto-generated from inference)")

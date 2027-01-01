@@ -87,10 +87,10 @@ export default function App() {
 
       <footer style={{ borderTop: '1px solid var(--border-subtle)', background: '#ffffff', padding: '1.25rem 2rem', textAlign: 'center', color: '#64748b', fontSize: '0.8rem', marginTop: 'auto' }}>
         <div>
-          <strong>MedVision 3D</strong> · AI-Powered Volumetric CT Diagnostic System
+          <strong>MedVision 3D</strong> · 3D CT Research and Education Tool
         </div>
         <div style={{ marginTop: '0.25rem', color: '#94a3b8', fontSize: '0.74rem' }}>
-          Clinical Intelligence Platform for Volumetric Medical Imaging Analysis
+          Not tested or approved for medical use. The output is not a diagnosis.
         </div>
       </footer>
     </div>

@@ -1,6 +1,6 @@
 """FastAPI Application Entry Point & Lifespan Management.
 
-Initializes the MedVision 3D CT Diagnostic Backend:
+Initializes the MedVision 3D CT Backend:
 - Configures structured application logging.
 - Initializes relational (PostgreSQL / SQLite) and NoSQL (MongoDB) database connections.
 - Preloads and warms up the 3D CNN deep learning model during startup lifespan
@@ -32,7 +32,7 @@ async def lifespan(app: FastAPI):
     4. Preload 3D CNN model weights into memory and execute a warmup forward pass.
     """
     setup_logging()
-    logger.info("Initializing MedVision 3D CT Diagnostic Backend...")
+    logger.info("Initializing MedVision 3D CT Backend...")
 
     # 1. Initialize Relational Database Schema
     try:
@@ -58,20 +58,20 @@ async def lifespan(app: FastAPI):
 
     # Clean shutdown
     mongo_manager.close()
-    logger.info("MedVision 3D CT Diagnostic Backend shut down cleanly.")
+    logger.info("MedVision 3D CT Backend shut down cleanly.")
 
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     description=(
-        "Enterprise-grade Medical AI Backend for Volumetric 3D CT Scan Analysis.\n\n"
+        "Research and education tool, not for medical use. Backend for the analysis of 3D CT scans.\n\n"
         "Features:\n"
         "- **DICOM / NIfTI Upload**: Multi-part chunked streaming with format validation\n"
         "- **3D Volume Reconstruction**: Hounsfield Unit (HU) conversion, lung tissue windowing, isotropic resampling\n"
         "- **3D CNN Deep Learning Inference**: Benign / malignant classification of a 28 mm nodule crop (no detection, not for medical use)\n"
         "- **Dual-Database Architecture**: PostgreSQL for ACID relational integrity (patients, scans, audit runs) "
         "and MongoDB for flexible volumetric DICOM metadata & slice heatmaps\n"
-        "- **Clinical Diagnostic Reports**: Automatic report texts from the computed values; a radiologist has to review them"
+        "- **Report texts**: Automatic texts from the computed values, not a diagnosis"
     ),
     version="1.0.0",
     docs_url="/docs",
@@ -92,7 +92,7 @@ app.add_middleware(
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    """Global fallback exception handler returning sanitized diagnostic error responses."""
+    """Global fallback exception handler returning sanitized error responses."""
     logger.error(f"Unhandled error on {request.method} {request.url}: {exc}", exc_info=True)
     return JSONResponse(
         status_code=500,
