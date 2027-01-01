@@ -1,5 +1,7 @@
 import io
 
+from tests.ct_files import chest_volume, dicom_zip
+
 
 def test_clinical_report_generation(client):
     # 1. Setup patient, scan, and run inference
@@ -14,7 +16,7 @@ def test_clinical_report_generation(client):
     upload_res = client.post(
         "/api/v1/scans/upload",
         data={"patient_id": patient_id, "auto_process": True},
-        files={"file": ("sarah_chest.dcm", io.BytesIO(b"DICOM_SLICE_BYTES"), "application/dicom")}
+        files={"file": ("sarah_chest.zip", io.BytesIO(dicom_zip(chest_volume())), "application/zip")}
     )
     scan_id = upload_res.json()["scan_id"]
 

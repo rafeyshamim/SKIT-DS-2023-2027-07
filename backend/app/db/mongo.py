@@ -46,7 +46,7 @@ class MongoManager:
         self.client = None
         self.db = None
         self.is_connected = False
-        self._fallback_store_dir = os.path.join(settings.BASE_DIR, "data", "mongo_store")
+        self._fallback_store_dir = settings.MONGO_FALLBACK_DIR
         os.makedirs(self._fallback_store_dir, exist_ok=True)
 
     def _fallback_collection_dir(self, collection_name: str) -> str:

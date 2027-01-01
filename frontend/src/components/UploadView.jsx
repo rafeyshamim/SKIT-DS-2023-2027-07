@@ -10,7 +10,7 @@ import {
   AlertTriangle,
   Play
 } from 'lucide-react';
-import { uploadScanFile, createDemoScan, fetchScans, fetchPatients, createPatient } from '../api';
+import { uploadScanFile, waitForScan, createDemoScan, fetchScans, fetchPatients, createPatient } from '../api';
 
 export default function UploadView({ onScanSelected, currentScan }) {
   const [isDragging, setIsDragging] = useState(false);
@@ -118,14 +118,15 @@ export default function UploadView({ onScanSelected, currentScan }) {
       setUploadProgress(85);
       setStatusMessage('Reconstructing 3D volume & calibrating Hounsfield Units...');
 
-      await new Promise(r => setTimeout(r, 600));
+      const scan = await waitForScan(result.scan_id);
       setUploadProgress(100);
       setStatusMessage('Reconstruction complete!');
 
       await loadScans();
-      onScanSelected(result);
+      onScanSelected(scan);
     } catch (err) {
       setErrorMessage(err.message || 'Scan upload failed');
+      loadScans();
     } finally {
       setUploading(false);
     }

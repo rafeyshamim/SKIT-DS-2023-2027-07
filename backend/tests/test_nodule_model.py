@@ -2,7 +2,6 @@
 
 import io
 import json
-import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -12,6 +11,7 @@ from app.models.sql.inference import InferenceRun, RiskLevelEnum
 from app.services.model_service import ModelNotAvailableError, NoduleClassifier, model_service
 from app.ml.nodule_preprocessing import extract_crop, grey_to_hu, grey_to_unit
 from tests.conftest import TestingSessionLocal
+from tests.ct_files import dicom_zip
 
 DATA = Path(__file__).resolve().parents[2] / "data" / "nodulemnist3d.npz"
 
@@ -108,32 +108,6 @@ def test_api_prediction_for_real_test_crops(client, test_split, scan_id_for):
         assert len(heat["normalized_heatmap_grid"]) == 16 and heat["total_slices"] == 32
 
 
-def dicom_zip(volume_hu):
-    pydicom = pytest.importorskip("pydicom")
-    from pydicom.dataset import FileDataset, FileMetaDataset
-    from pydicom.uid import CTImageStorage, ExplicitVRLittleEndian, generate_uid
-
-    archive = io.BytesIO()
-    with zipfile.ZipFile(archive, "w") as out:
-        for z, plane in enumerate(volume_hu):
-            meta = FileMetaDataset()
-            meta.MediaStorageSOPClassUID, meta.MediaStorageSOPInstanceUID = CTImageStorage, generate_uid()
-            meta.TransferSyntaxUID = ExplicitVRLittleEndian
-            ds = FileDataset(None, {}, file_meta=meta, preamble=b"\0" * 128)
-            ds.SOPClassUID, ds.SOPInstanceUID = meta.MediaStorageSOPClassUID, meta.MediaStorageSOPInstanceUID
-            ds.Rows, ds.Columns = plane.shape
-            ds.BitsAllocated = ds.BitsStored = 16
-            ds.HighBit, ds.PixelRepresentation, ds.SamplesPerPixel = 15, 0, 1
-            ds.PhotometricInterpretation = "MONOCHROME2"
-            ds.SliceThickness, ds.PixelSpacing, ds.SliceLocation = 1.0, [1.0, 1.0], float(z)
-            ds.RescaleSlope, ds.RescaleIntercept = 1.0, -1024.0
-            ds.PixelData = np.round(plane + 1024).astype(np.uint16).tobytes()
-            buffer = io.BytesIO()
-            ds.save_as(buffer, enforce_file_format=True)
-            out.writestr(f"slice_{z:03d}.dcm", buffer.getvalue())
-    return archive.getvalue()
-
-
 def test_full_dicom_series_with_nodule_position(client, test_split, scan_id_for):
     grey = test_split[0][0]
     volume = np.full((40, 64, 64), -850.0, dtype=np.float32)
@@ -150,14 +124,6 @@ def test_full_dicom_series_with_nodule_position(client, test_split, scan_id_for)
     assert centre["analysed_region"]["source"] == "volume_centre"
     assert any("does not search" in w for w in centre["warnings"])
     assert client.post(url, json={"nodule_center_voxel": {"z": 500, "y": 1, "x": 1}}).status_code == 422
-
-
-def test_unreadable_file_is_marked_as_synthetic(client, scan_id_for):
-    scan_id = scan_id_for("broken.dcm", b"not a dicom file")
-    first = client.post(f"/api/v1/inference/scans/{scan_id}/predict").json()
-    second = client.post(f"/api/v1/inference/scans/{scan_id}/predict").json()
-    assert first["is_synthetic_input"] is True and "not a patient scan" in first["warnings"][0]
-    assert first["class_probabilities"] == second["class_probabilities"]
 
 
 def test_old_placeholder_runs_are_not_served_as_results(client, scan_id_for):

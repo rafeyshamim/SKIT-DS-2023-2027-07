@@ -11,18 +11,19 @@ class DicomMetadataDocument(BaseModel):
     sop_instance_uids: List[str] = Field(default_factory=list)
     patient_name: Optional[str] = None
     patient_id: Optional[str] = None
-    scanner_manufacturer: Optional[str] = "Siemens Healthineers"
-    scanner_model: Optional[str] = "SOMATOM Definition Flash"
-    kvp: Optional[float] = 120.0
-    x_ray_tube_current_ma: Optional[float] = 150.0
-    slice_thickness_mm: Optional[float] = 1.25
-    pixel_spacing: List[float] = Field(default_factory=lambda: [0.703125, 0.703125])
-    rows: int = 512
-    columns: int = 512
-    rescale_intercept: float = -1024.0
-    rescale_slope: float = 1.0
+    # None means: the file does not say it
+    scanner_manufacturer: Optional[str] = None
+    scanner_model: Optional[str] = None
+    kvp: Optional[float] = None
+    x_ray_tube_current_ma: Optional[float] = None
+    slice_thickness_mm: Optional[float] = None
+    pixel_spacing: Optional[List[float]] = None
+    rows: Optional[int] = None
+    columns: Optional[int] = None
+    rescale_intercept: Optional[float] = None
+    rescale_slope: Optional[float] = None
     window_center: float = -600.0
     window_width: float = 1500.0
-    patient_position: str = "HFS"
+    patient_position: Optional[str] = None
     slice_positions: List[float] = Field(default_factory=list)
     raw_header_tags: Dict[str, Any] = Field(default_factory=dict)

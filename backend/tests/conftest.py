@@ -1,4 +1,5 @@
 import os
+import tempfile
 import warnings
 import pytest
 from sqlalchemy import create_engine
@@ -12,6 +13,10 @@ warnings.filterwarnings("ignore", message=".*Using `httpx` with `starlette.testc
 os.environ["ENVIRONMENT"] = "test"
 os.environ["DEBUG"] = "false"
 os.environ["DATABASE_URL"] = "sqlite:///./test_medvision.db"
+# Files of the tests must not mix with the data of the app
+_test_data = tempfile.TemporaryDirectory(prefix="medvision_test_")
+for _name in ("UPLOAD_DIR", "PROCESSED_DIR", "MONGO_FALLBACK_DIR"):
+    os.environ[_name] = os.path.join(_test_data.name, _name.lower())
 
 from fastapi.testclient import TestClient
 from app.main import app

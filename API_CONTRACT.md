@@ -1,4 +1,6 @@
-# MedVision 3D CT Diagnostic Backend - REST API Contract Specification
+# MedVision 3D CT Backend - REST API Contract Specification
+
+> **Research and education tool, not for medical use.** It is not tested or approved for patients, and its output is not a diagnosis.
 
 **Base URL**: `http://localhost:8000/api/v1`  
 **Interactive Docs**: `http://localhost:8000/docs` (Swagger UI) / `http://localhost:8000/redoc` (ReDoc)
@@ -81,7 +83,12 @@ Lists patients with pagination and optional search filter.
 ## 3. CT Scan Upload & 3D Reconstruction
 
 ### `POST /scans/upload`
-Uploads a CT scan in multi-part format (`.dcm`, `.zip` slice archive, `.nii`, or `.npy`).
+Uploads a CT scan in multi-part format (`.dcm`, `.zip` of a DICOM series with or without folders, `.nii`, `.nii.gz`, or `.npy`).
+
+- Other file types are refused with `415`.
+- Reading runs in the background. Ask `GET /scans/{scan_id}` until `status` is `PROCESSED` or `FAILED`; `error_message` says why a file could not be read.
+- A file without a CT volume never gets a result: `predict` and `surface` answer `422`.
+- One DICOM slice can be viewed, but not classified.
 
 **Request (Multipart Form-Data)**:
 - `file`: Binary file stream
@@ -108,6 +115,9 @@ Uploads a CT scan in multi-part format (`.dcm`, `.zip` slice archive, `.nii`, or
 
 ### `POST /scans/{scan_id}/process`
 Triggers or re-runs 3D volumetric reconstruction and Hounsfield Unit calibration.
+
+### `GET /scans/{scan_id}/surface`
+Triangle surfaces for the 3D viewer, from simple HU thresholds (not a measured segmentation): `parts` (`name`, `color`, `hidden`, `vertices` in mm, `faces`), `volume_shape`, `spacing_mm`, `spacing_from_file`, `is_synthetic`.
 
 ### `GET /scans/{scan_id}`
 Returns scan status along with DICOM acquisition parameters stored in MongoDB.
@@ -182,7 +192,7 @@ Returns the class activation map of one axial slice as a 16x16 grid (0 outside t
 
 ---
 
-## 5. Clinical Diagnostic Reports
+## 5. Report Texts
 
 ### `POST /reports/generate`
 Generates a report text from the values that were really computed. Everything else is listed as "not measured".
@@ -209,7 +219,7 @@ Generates a report text from the values that were really computed. Everything el
   "findings": "1. AUTOMATIC ANALYSIS: One crop was classified by NoduleCNN3D v2.0.0: Malignant (malignant score 0.80, ...)...",
   "impression": "Model output for the analysed crop: Malignant (...). This is not a diagnosis. A radiologist has to review the images.",
   "recommendations": "The software gives no treatment or follow-up advice...",
-  "status": "FINALIZED",
+  "status": "DRAFT",
   "created_at": "2026-09-26T10:47:00.000Z",
   "updated_at": "2026-09-26T10:47:00.000Z"
 }

@@ -24,7 +24,7 @@ from app.schemas.inference import (
     InferenceResultResponse,
     InferenceTriggerRequest,
 )
-from app.services.dicom_processor import dicom_processor
+from app.services.dicom_processor import UnreadableScanError, dicom_processor
 from app.services.model_service import (
     MODEL_SCOPE,
     PLACEHOLDER_MODEL_VERSION,
@@ -142,8 +142,14 @@ def predict_scan(
     # 1. Verify 3D volumetric preprocessing
     if not scan.processed_volume_path or not os.path.exists(scan.processed_volume_path):
         logger.info(f"Scan {scan_id} volume not yet preprocessed. Running preprocessing synchronously.")
-        extracted = storage_service.extract_zip_if_needed(scan.file_path, scan.scan_uid)
-        processed_path, metadata, _ = dicom_processor.process_and_save_pipeline(extracted, scan.scan_uid)
+        try:
+            extracted = storage_service.extract_zip_if_needed(scan.file_path, scan.scan_uid)
+            processed_path, metadata, _ = dicom_processor.process_and_save_pipeline(extracted, scan.scan_uid)
+        except UnreadableScanError as exc:
+            scan.status = ScanStatusEnum.FAILED.value
+            scan.error_message = str(exc)
+            db.commit()
+            raise HTTPException(status_code=422, detail=str(exc))
         scan.processed_volume_path = processed_path
         scan.slice_count = metadata.get("slice_count", 32)
         scan.status = ScanStatusEnum.PROCESSED.value

@@ -15,7 +15,8 @@ from app.schemas.scan import (
     ScanListResponse
 )
 from app.services.storage_service import storage_service
-from app.services.dicom_processor import dicom_processor
+from app.services.dicom_processor import DEMO_PREFIX, UnreadableScanError, dicom_processor
+from app.services.surface_service import build_surfaces
 from app.core.config import settings
 from app.core.logging import logger
 
@@ -45,9 +46,9 @@ def execute_scan_processing_task(scan_id: int):
 
         # Update SQL record with dimensional and voxel parameters
         scan.processed_volume_path = processed_path
-        scan.slice_count = metadata.get("slice_count", 32)
-        scan.slice_thickness_mm = metadata.get("slice_thickness_mm", 1.25)
-        pixel_spacing = metadata.get("pixel_spacing", [0.703, 0.703])
+        scan.slice_count = metadata["slice_count"]
+        scan.slice_thickness_mm = metadata["slice_thickness_mm"]
+        pixel_spacing = metadata["pixel_spacing"]
         scan.pixel_spacing_xy = f"{pixel_spacing[0]}x{pixel_spacing[1]}"
         scan.status = ScanStatusEnum.PROCESSED.value
         scan.error_message = None
@@ -63,8 +64,8 @@ def execute_scan_processing_task(scan_id: int):
             "slice_count": scan.slice_count,
             "slice_thickness_mm": scan.slice_thickness_mm,
             "pixel_spacing": pixel_spacing,
-            "rescale_slope": metadata.get("rescale_slope", 1.0),
-            "rescale_intercept": metadata.get("rescale_intercept", -1024.0),
+            "rescale_slope": metadata.get("rescale_slope"),
+            "rescale_intercept": metadata.get("rescale_intercept"),
             "window_center": metadata.get("window_center", -600.0),
             "window_width": metadata.get("window_width", 1500.0),
             "volume_shape": list(final_shape),
@@ -182,7 +183,7 @@ def get_scan(scan_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan not found.")
 
     mongo = get_mongo()
-    mongo_docs = mongo.query_documents("dicom_metadata", {"scan_id": scan.id})
+    mongo_docs = mongo.query_documents("dicom_metadata", {"scan_uid": scan.scan_uid})
     dicom_meta = mongo_docs[0] if mongo_docs else None
 
     return {
@@ -332,6 +333,28 @@ def get_scan_mesh3d(
     }
 
 
+@router.get("/{scan_id}/surface", summary="Get Triangle Surfaces for the 3D Viewer")
+def get_scan_surface(scan_id: int, db: Session = Depends(get_db)):
+    """Returns the layers "Lungs" and "Body surface" as triangles in mm. They come from simple HU thresholds."""
+    scan = db.query(CTScan).filter(CTScan.id == scan_id).first()
+    if not scan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan not found.")
+    source = storage_service.extract_zip_if_needed(scan.file_path, scan.scan_uid)
+    try:
+        volume, metadata = dicom_processor.load_and_reconstruct_volume(source, scan.scan_uid)
+    except UnreadableScanError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    spacing = [metadata["slice_thickness_mm"], *metadata["pixel_spacing"]]
+    return {
+        "scan_id": scan_id,
+        "parts": build_surfaces(volume, spacing),
+        "volume_shape": list(volume.shape),
+        "spacing_mm": spacing,
+        "spacing_from_file": metadata["spacing_from_file"],
+        "is_synthetic": bool(metadata.get("is_synthetic")),
+    }
+
+
 @router.get("/{scan_id}/isosurface-html", summary="Get Interactive 3D Marching Cubes Isosurface HTML")
 def get_scan_isosurface_html(scan_id: int, db: Session = Depends(get_db)):
     """
@@ -347,7 +370,7 @@ def get_scan_isosurface_html(scan_id: int, db: Session = Depends(get_db)):
     html_path = os.path.join(output_dir, html_filename)
 
     if not os.path.exists(html_path):
-        from reactfrontend.src.reconstruction import VolumeReconstructor
+        from src.reconstruction import VolumeReconstructor
         vol = np.load(scan.processed_volume_path)
         if vol.ndim == 4:
             vol = vol[0]
@@ -372,7 +395,7 @@ def get_scan_mip(scan_id: int, db: Session = Depends(get_db)):
     mip_path = os.path.join(output_dir, mip_filename)
 
     if not os.path.exists(mip_path):
-        from reactfrontend.src.reconstruction import VolumeReconstructor
+        from src.reconstruction import VolumeReconstructor
         vol = np.load(scan.processed_volume_path)
         if vol.ndim == 4:
             vol = vol[0]
@@ -409,7 +432,7 @@ def create_sample_scan(
         db.refresh(patient)
 
     # Generate synthetic DICOM scan
-    scan_uid = f"DEMO_{os.urandom(4).hex().upper()}"
+    scan_uid = f"{DEMO_PREFIX}{os.urandom(4).hex().upper()}"
     raw_path = os.path.join(settings.UPLOAD_DIR, f"{scan_uid}.npy")
     
     # Process volume directly
@@ -427,8 +450,8 @@ def create_sample_scan(
         file_size_bytes=1024 * 1024 * 4,
         status=ScanStatusEnum.PROCESSED.value,
         processed_volume_path=processed_path,
-        slice_count=metadata.get("slice_count", 32),
-        slice_thickness_mm=metadata.get("slice_thickness_mm", 1.25),
+        slice_count=metadata["slice_count"],
+        slice_thickness_mm=metadata["slice_thickness_mm"],
         pixel_spacing_xy="0.703x0.703"
     )
     db.add(scan)
@@ -439,7 +462,7 @@ def create_sample_scan(
     mongo_doc = {
         "scan_id": scan.id,
         "scan_uid": scan.scan_uid,
-        "scanner_manufacturer": metadata.get("scanner_manufacturer", "Siemens SOMATOM Force"),
+        "scanner_manufacturer": metadata.get("scanner_manufacturer"),
         "slice_count": scan.slice_count,
         "slice_thickness_mm": scan.slice_thickness_mm,
         "pixel_spacing": [0.703, 0.703],
