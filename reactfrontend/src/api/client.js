@@ -1,33 +1,109 @@
-// Backend contract (FastAPI), used when VITE_USE_MOCK=false:
-//   POST /api/scans   multipart: file, patient_id, scan_type, scan_date
-//     -> { scan_id, filename, slices?, resolution?, thickness?,
-//          mesh?: { vertices: number[][], faces: number[][] }            (single model)
-//              or { parts: [{ name, color, solid?, vertices, faces }] }   (several layers) }
-// If "mesh" is returned, the 3D viewer renders it. Until then the viewer stays empty.
-const BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-export const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false';
+// Talks to the FastAPI backend (backend/). Set VITE_USE_MOCK=true in .env for a demo without backend.
+const BASE = `${import.meta.env.VITE_API_URL || 'http://localhost:8000'}/api/v1`;
+export const USE_MOCK = import.meta.env.VITE_USE_MOCK === 'true';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hash = (s) => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
 
-export function uploadScan(file, meta, onProgress) {
-  if (USE_MOCK) return mockUpload(file, onProgress);
+const REGIONS = {
+  'Chest CT': 'Chest / Thorax',
+  'Abdomen CT': 'Abdomen',
+  'Head CT': 'Head',
+  'Pelvis CT': 'Pelvis',
+};
+
+// FastAPI sends { detail: string } or { detail: [{ msg }] }
+export function errorText(body, status) {
+  const detail = body?.detail;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail) && detail[0]?.msg) return detail[0].msg;
+  return `The server returned an error (${status}).`;
+}
+
+async function request(path, options) {
+  let res;
+  try {
+    res = await fetch(`${BASE}${path}`, options);
+  } catch {
+    throw new Error('Cannot reach the server. Check that the backend is running.');
+  }
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(errorText(body, res.status));
+  return body;
+}
+
+const postJson = (path, data) =>
+  request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+
+// The form asks only for an ID, so a new patient gets the ID as name too
+async function findOrCreatePatient(id) {
+  const found = await request(`/patients?limit=100&search=${encodeURIComponent(id)}`);
+  const match = found.items.find((p) => p.medical_record_number === id);
+  return match || postJson('/patients', { medical_record_number: id, full_name: id });
+}
+
+// XMLHttpRequest, because fetch does not report the upload progress
+function sendFile(form, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', `${BASE}/api/scans`);
+    xhr.open('POST', `${BASE}/scans/upload`);
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(Math.round((e.loaded / e.total) * 100));
-    xhr.onload = () =>
-      xhr.status >= 200 && xhr.status < 300
-        ? resolve(JSON.parse(xhr.responseText))
-        : reject(new Error(`Upload failed (server returned ${xhr.status}).`));
+    xhr.onload = () => {
+      let body = null;
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        // errorText handles an answer without JSON
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && body) resolve(body);
+      else reject(new Error(errorText(body, xhr.status)));
+    };
     xhr.onerror = () => reject(new Error('Cannot reach the server. Check that the backend is running.'));
-    const fd = new FormData();
-    fd.append('file', file);
-    if (meta.patientId) fd.append('patient_id', meta.patientId);
-    fd.append('scan_type', meta.scanType);
-    fd.append('scan_date', meta.scanDate);
-    xhr.send(fd);
+    xhr.send(form);
   });
+}
+
+async function waitForScan(scanId, timeoutMs = 300000) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    const scan = await request(`/scans/${scanId}`);
+    if (scan.status === 'PROCESSED') return scan;
+    if (scan.status === 'FAILED') throw new Error(scan.error_message || 'The file could not be read.');
+    await sleep(500);
+  }
+  throw new Error('Reading the scan takes too long. Try again later.');
+}
+
+export async function uploadScan(file, meta, onProgress) {
+  if (USE_MOCK) return mockUpload(file, onProgress);
+  const patient = await findOrCreatePatient(meta.patientId);
+  const form = new FormData();
+  form.append('file', file);
+  form.append('patient_id', patient.id);
+  form.append('anatomical_region', REGIONS[meta.scanType] || meta.scanType);
+  const { scan_id: scanId } = await sendFile(form, onProgress);
+  await waitForScan(scanId);
+
+  const surface = await request(`/scans/${scanId}/surface`);
+  const [slices, rows, columns] = surface.volume_shape;
+  return {
+    scan_id: scanId,
+    slices,
+    resolution: `${columns} × ${rows}`,
+    thickness: surface.spacing_from_file ? `${Number(surface.spacing_mm[0].toFixed(2))} mm` : 'Not in the file',
+    mesh: { parts: surface.parts },
+  };
+}
+
+export async function fetchRecentScans() {
+  if (USE_MOCK) return [];
+  const { items } = await request('/scans');
+  return items.slice(0, 5);
+}
+
+// position: { z, y, x } of the nodule in voxels, or null
+export function analyseScan(scanId, position) {
+  return postJson(`/inference/scans/${scanId}/predict`, position ? { nodule_center_voxel: position } : {});
 }
 
 /* ---------- demo mode: sample lungs + airways (NOT built from your scan) ---------- */

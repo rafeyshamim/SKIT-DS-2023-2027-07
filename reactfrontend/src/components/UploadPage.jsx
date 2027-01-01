@@ -1,12 +1,6 @@
-import { useRef, useState } from "react";
-import { uploadScan } from "../api/client.js";
+import { useEffect, useRef, useState } from "react";
+import { fetchRecentScans, uploadScan } from "../api/client.js";
 import { ACCEPTED, formatBytes, validateFile } from "../utils/files.js";
-
-const RECENT = [
-  { name: "chest_ct_0412.nii", when: "Yesterday" },
-  { name: "P-10388_series.zip", when: "7 Oct" },
-  { name: "slice_042.png", when: "5 Oct" },
-];
 
 const todayISO = () => new Date().toISOString().slice(0, 10);
 
@@ -20,6 +14,12 @@ export default function UploadPage({ onUploaded }) {
   const [patientId, setPatientId] = useState("");
   const [scanType, setScanType] = useState("Chest CT");
   const [scanDate, setScanDate] = useState(todayISO());
+
+  const [recent, setRecent] = useState([]);
+
+  useEffect(() => {
+    fetchRecentScans().then(setRecent).catch(() => setRecent([]));
+  }, []);
 
   const pick = (f) => {
     setError("");
@@ -115,7 +115,7 @@ export default function UploadPage({ onUploaded }) {
         </div>
 
         <div className="tags">
-          {["DICOM", "NIfTI", "ZIP series", "PNG / JPG"].map((t) => (
+          {["DICOM", "NIfTI", "ZIP series"].map((t) => (
             <span className="tag" key={t}>{t}</span>
           ))}
           <span className="muted small">Up to 500 MB</span>
@@ -177,7 +177,7 @@ export default function UploadPage({ onUploaded }) {
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M12 16V4M7 9l5-5 5 5M5 20h14" />
           </svg>
-          {uploading ? "Uploading…" : "Upload scan"}
+          {uploading ? (progress < 100 ? "Uploading…" : "Reading the scan…") : "Upload scan"}
         </button>
       </section>
 
@@ -192,11 +192,12 @@ export default function UploadPage({ onUploaded }) {
         </section>
         <section className="card">
           <h3 className="card-title">Recent uploads</h3>
+          {recent.length === 0 && <p className="muted small">No uploads yet.</p>}
           <ul className="recent">
-            {RECENT.map((r) => (
-              <li key={r.name}>
-                <span>{r.name}</span>
-                <strong>{r.when}</strong>
+            {recent.map((r) => (
+              <li key={r.id}>
+                <span>{r.original_filename}</span>
+                <strong>{r.status === "FAILED" ? "Not readable" : r.created_at.slice(0, 10)}</strong>
               </li>
             ))}
           </ul>
