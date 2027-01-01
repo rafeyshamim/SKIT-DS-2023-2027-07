@@ -8,7 +8,9 @@ export default function ViewerPage({ scan, onUploadAnother, onResults }) {
   const [opacity, setOpacity] = useState(0.85);
   const [autoRotate, setAutoRotate] = useState(true);
   const [wireframe, setWireframe] = useState(false);
-  const [layers, setLayers] = useState({});
+  const [layers, setLayers] = useState(() =>
+    Object.fromEntries(parts.filter((p) => p.hidden).map((p) => [p.name, false]))
+  );
   const [view, setView] = useState("front");
 
   const toggleLayer = (name) =>
@@ -74,8 +76,8 @@ export default function ViewerPage({ scan, onUploadAnother, onResults }) {
                   <path d="M12 11v9M4 6.5l8 4.5 8-4.5" />
                 </svg>
               </div>
-              <strong>3D model will appear here</strong>
-              <span>Reconstruction isn't connected yet. Once the backend returns a model, it shows up on this stage.</span>
+              <strong>No 3D model</strong>
+              <span>A surface needs several slices. Upload the full series as a ZIP.</span>
             </div>
           )}
 

@@ -2,6 +2,8 @@
 
 import io
 
+from tests.ct_files import chest_volume, dicom_zip
+
 
 def test_3d_cnn_inference_pipeline(client):
     """Verifies complete inference lifecycle:
@@ -27,7 +29,7 @@ def test_3d_cnn_inference_pipeline(client):
     patient_id = p_res.json()["id"]
 
     # 2. Upload and preprocess CT scan
-    fake_scan_content = b"SIMULATED_DICOM_DATA"
+    fake_scan_content = dicom_zip(chest_volume())
     upload_res = client.post(
         "/api/v1/scans/upload",
         data={
@@ -36,7 +38,7 @@ def test_3d_cnn_inference_pipeline(client):
             "anatomical_region": "Chest / Thorax",
             "auto_process": True
         },
-        files={"file": ("gordon_chest.dcm", io.BytesIO(fake_scan_content), "application/dicom")}
+        files={"file": ("gordon_chest.zip", io.BytesIO(fake_scan_content), "application/zip")}
     )
     assert upload_res.status_code == 201
     scan_id = upload_res.json()["scan_id"]

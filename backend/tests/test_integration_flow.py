@@ -2,6 +2,8 @@
 
 import io
 
+from tests.ct_files import chest_volume, dicom_zip
+
 
 def test_full_medical_ai_lifecycle(client):
     """End-to-End System Integration Test:
@@ -32,7 +34,7 @@ def test_full_medical_ai_lifecycle(client):
     patient_id = patient["id"]
 
     # Step 2: Upload CT Scan
-    scan_file_bytes = b"SIMULATED_HIGH_RES_THORACIC_CT_SERIES"
+    scan_file_bytes = dicom_zip(chest_volume())
     upload_res = client.post(
         "/api/v1/scans/upload",
         data={
@@ -41,7 +43,7 @@ def test_full_medical_ai_lifecycle(client):
             "anatomical_region": "Chest / Thorax",
             "auto_process": True
         },
-        files={"file": ("marcus_aurelius_thorax.dcm", io.BytesIO(scan_file_bytes), "application/dicom")}
+        files={"file": ("marcus_aurelius_thorax.zip", io.BytesIO(scan_file_bytes), "application/zip")}
     )
     assert upload_res.status_code == 201
     scan = upload_res.json()

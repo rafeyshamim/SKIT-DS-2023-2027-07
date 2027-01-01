@@ -16,6 +16,7 @@ describe('validateFile', () => {
   it('rejects bad files', () => {
     expect(validateFile(null)).toMatch(/Choose/);
     expect(validateFile({ name: 'a.exe', size: 10 })).toMatch(/Unsupported/);
+    expect(validateFile({ name: 'photo.jpg', size: 10 })).toMatch(/Unsupported/);
     expect(validateFile({ name: 'a.dcm', size: 600 * 1024 * 1024 })).toMatch(/too large/);
     expect(validateFile({ name: 'a.dcm', size: 0 })).toMatch(/empty/);
   });

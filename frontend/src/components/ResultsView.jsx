@@ -154,7 +154,7 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
         <h2>Model Scores</h2><table><tbody>${probabilities || '<tr><td>No probability data</td></tr>'}</tbody></table>
         <h2>Detected Lesions</h2><table><thead><tr><th>ID</th><th>Morphology</th><th>Centroid</th><th>Volume</th><th>Score</th></tr></thead>
           <tbody>${lesions || '<tr><td colspan="5">Not measured: the model classifies one crop and does not detect lesions</td></tr>'}</tbody></table>
-        <h2>Clinical Findings</h2><p>${paragraph(report?.findings, 'No narrative findings are available.')}</p>
+        <h2>Findings</h2><p>${paragraph(report?.findings, 'No narrative findings are available.')}</p>
         <h2>Impression</h2><p>${paragraph(report?.impression, inferenceResult.primary_prediction)}</p>
         <h2>Recommendations</h2><p>${paragraph(report?.recommendations, 'No recommendations are available.')}</p>
         <p class="disclaimer">Academic demonstration output only. This AI-generated report is not a clinically validated diagnosis and requires review by a qualified clinician.</p>
@@ -185,7 +185,7 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
         <div className="view-title-group">
           <h1>AI Disease Analysis & Quantitative Findings</h1>
           <p>
-            3D CNN Deep Learning Diagnostic Results for Scan <span className="font-mono" style={{ color: 'var(--primary)' }}>{currentScan.scan_uid}</span>
+            3D CNN results for Scan <span className="font-mono" style={{ color: 'var(--primary)' }}>{currentScan.scan_uid}</span>
           </p>
         </div>
 
@@ -220,7 +220,7 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
             onClick={handlePrint}
           >
             <Printer size={15} />
-            <span>Download / Print Clinical Report</span>
+            <span>Download / Print Report</span>
           </button>
         </div>
       </div>
@@ -447,7 +447,7 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
             <div className="report-header">
               <div>
                 <h2 style={{ fontSize: '1.5rem', color: '#0f172a', fontWeight: 800 }}>
-                  DEPARTMENT OF THORACIC RADIOLOGY & MEDICAL AI
+                  MedVision 3D · Research and Education Tool
                 </h2>
                 <div style={{ fontSize: '0.9rem', color: '#475569' }}>
                   Automatic analysis of one nodule crop · academic demonstration, not a diagnosis
@@ -455,14 +455,14 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
               </div>
               <div style={{ textAlign: 'right', fontSize: '0.82rem', color: '#64748b' }}>
                 <div>DATE: {new Date().toLocaleDateString()}</div>
-                <div>EXAM: High-Resolution Volumetric Chest CT</div>
+                <div>INPUT: uploaded CT volume</div>
               </div>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem', paddingBottom: '1rem', marginBottom: '1.5rem', borderBottom: '1px solid #e2e8f0', fontSize: '0.85rem' }}>
               <div><strong>PATIENT MRN:</strong> {currentScan.patient_mrn || 'Not available'}</div>
               <div><strong>NAME:</strong> {currentScan.patient_name || 'Not available'}</div>
-              <div><strong>MODALITY:</strong> CT (Axial 32)</div>
+              <div><strong>MODALITY:</strong> {currentScan.modality || 'CT'}</div>
               <div><strong>STATUS:</strong> Automatic output</div>
             </div>
 
@@ -481,14 +481,14 @@ export default function ResultsView({ currentScan, onNavigateToViewer }) {
             </div>
 
             <div className="report-section">
-              <div className="report-section-title">Diagnostic Findings</div>
+              <div className="report-section-title">Findings</div>
               <div className="report-text">
                 {report?.findings || 'No findings text is available.'}
               </div>
             </div>
 
             <div className="report-section">
-              <div className="report-section-title">Impression & Diagnostic Assessment</div>
+              <div className="report-section-title">Impression</div>
               <div className="report-text" style={{ fontWeight: 600, color: isCritical ? '#dc2626' : '#059669' }}>
                 {report?.impression || 'No impression text is available.'}
               </div>

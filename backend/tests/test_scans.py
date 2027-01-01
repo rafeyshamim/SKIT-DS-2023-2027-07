@@ -1,5 +1,7 @@
 import io
 
+from tests.ct_files import chest_volume, dicom_zip
+
 
 def test_upload_and_process_scan(client):
     # 1. Create a patient first
@@ -11,8 +13,8 @@ def test_upload_and_process_scan(client):
     patient_id = patient_res.json()["id"]
 
     # 2. Upload simulated CT scan file
-    fake_scan_content = b"DICOM_HEADER_MOCK_STREAM_VOXEL_DATA_12345"
-    file_tuple = ("patient_chest_scan.dcm", io.BytesIO(fake_scan_content), "application/dicom")
+    fake_scan_content = dicom_zip(chest_volume())
+    file_tuple = ("patient_chest_scan.zip", io.BytesIO(fake_scan_content), "application/zip")
 
     upload_res = client.post(
         "/api/v1/scans/upload",

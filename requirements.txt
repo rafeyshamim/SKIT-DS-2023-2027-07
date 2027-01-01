@@ -9,7 +9,7 @@ requests>=2.31
 tensorflow>=2.13.0
 
 # Numerical Computing
-numpy>=1.24.0
+numpy>=1.24.0,<2.4       # TensorFlow 2.22 cannot be imported with NumPy 2.6
 onnxruntime>=1.18
 pydicom>=2.4
 scipy>=1.11.0

@@ -1,4 +1,4 @@
-export const ACCEPTED = ['.dcm', '.nii', '.nii.gz', '.zip', '.png', '.jpg', '.jpeg'];
+export const ACCEPTED = ['.dcm', '.nii', '.nii.gz', '.zip'];
 export const MAX_BYTES = 500 * 1024 * 1024;
 
 export function formatBytes(n) {

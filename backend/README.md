@@ -1,4 +1,6 @@
-# MedVision 3D CT Diagnostic Backend
+# MedVision 3D CT Backend
+
+> **Research and education tool, not for medical use.** It is not tested or approved for patients, and its output is not a diagnosis.
 
 For comprehensive architecture details, API contracts, and deployment guides, refer to:
 - [System Architecture](file:///c:/Users/Mohit%20Choudhary/OneDrive/Documents/New%20project/ARCHITECTURE.md)

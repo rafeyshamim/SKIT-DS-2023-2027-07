@@ -52,6 +52,18 @@ export async function uploadScanFile(formData) {
   return await res.json();
 }
 
+// Reading the file runs in the background. Waits for the end and throws if the file cannot be read.
+export async function waitForScan(scanId, timeoutMs = 300000) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    const scan = await fetchScanDetails(scanId);
+    if (scan.status === 'PROCESSED') return scan;
+    if (scan.status === 'FAILED') throw new Error(scan.error_message || 'The file could not be read.');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error('Reading the scan takes too long. Look for it in the scan list later.');
+}
+
 export async function createDemoScan(patientName = 'John Anderson', patientMrn = 'MRN-2026-DEMO') {
   const formData = new FormData();
   formData.append('modality', 'CT');

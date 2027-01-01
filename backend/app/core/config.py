@@ -51,6 +51,8 @@ class Settings(BaseSettings):
 
     # MongoDB NoSQL Settings
     MONGODB_URL: str = os.getenv("MONGODB_URL", "mongodb://root:mongopassword@localhost:27017")
+    # Folder of the JSON files that replace MongoDB if it is not reachable
+    MONGO_FALLBACK_DIR: str = os.getenv("MONGO_FALLBACK_DIR", os.path.join(BASE_DIR, "data", "mongo_store"))
     MONGODB_DATABASE: str = os.getenv("MONGODB_DATABASE", "medvision_metadata")
 
     # 3D CNN Model Configuration & Hyperparameters

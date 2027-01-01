@@ -15,7 +15,7 @@ class StorageService:
     Manages secure streaming uploads, chunked I/O, hash verification,
     zip extraction safeguards, and path management for raw/processed medical scans.
     """
-    ALLOWED_EXTENSIONS = {".dcm", ".dicom", ".zip", ".nii", ".gz", ".npy"}
+    ALLOWED_EXTENSIONS = {".dcm", ".dicom", ".zip", ".nii", ".nii.gz", ".npy"}
 
     def __init__(self):
         self.upload_dir = settings.UPLOAD_DIR
@@ -31,11 +31,18 @@ class StorageService:
         """
         clean_name = sanitize_filename(upload_file.filename or "scan.dcm")
         file_ext = os.path.splitext(clean_name)[1].lower()
-        if not file_ext:
+        if clean_name.lower().endswith(".nii.gz"):
+            file_ext = ".nii.gz"
+        # Scanners often write DICOM files without an extension, or with a part of the UID as "extension"
+        if not file_ext or file_ext[1:].isdigit():
             file_ext = ".dcm"
 
-        if file_ext not in self.ALLOWED_EXTENSIONS and not clean_name.lower().endswith(".nii.gz"):
-            logger.warning("Uncommon file extension '%s', proceeding with DICOM interpretation.", file_ext)
+        if file_ext not in self.ALLOWED_EXTENSIONS:
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail=f"Files of type {file_ext} are not supported. "
+                       "Use DICOM (.dcm), a ZIP of DICOM files, NIfTI (.nii, .nii.gz) or .npy."
+            )
 
         scan_uid = f"SCAN_{uuid.uuid4().hex[:12].upper()}"
         dest_filename = f"{scan_uid}{file_ext}"

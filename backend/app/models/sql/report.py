@@ -65,13 +65,12 @@ class Report(Base):
 
     radiologist_name = Column(
         String(128),
-        default="Dr. AI Diagnostic System, M.D.",
+        default="Not reviewed by a radiologist",
         nullable=False,
     )
     clinical_history = Column(Text, nullable=True)
     technique = Column(
         Text,
-        default="Helical High-Resolution Multi-Detector Computed Tomography (MDCT) of the chest without IV contrast.",
         nullable=True,
     )
     findings = Column(Text, nullable=False)
@@ -86,7 +85,7 @@ class Report(Base):
             values_callable=_enum_values,
             validate_strings=True,
         ),
-        default=ReportStatusEnum.FINALIZED,
+        default=ReportStatusEnum.DRAFT,
         nullable=False,
         index=True,
     )

@@ -8,9 +8,11 @@ import { USE_MOCK } from "./api/client.js";
 export default function App() {
   const [step, setStep] = useState("upload"); // upload | view | results
   const [scan, setScan] = useState(null);
+  const [result, setResult] = useState(null);
 
   const handleUploaded = (info) => {
     setScan(info);
+    setResult(null);
     setStep("view");
   };
 
@@ -20,7 +22,7 @@ export default function App() {
         <Header step={step} setStep={setStep} hasScan={!!scan} />
         {USE_MOCK && (
           <div className="banner">
-            Demo mode: the upload is simulated. Set <code>VITE_USE_MOCK=false</code> in <code>.env</code> to use the backend.
+            Demo mode: the upload is simulated and the lungs are a drawing, not your scan. Set <code>VITE_USE_MOCK=false</code> in <code>.env</code> to use the backend.
           </div>
         )}
         <main className="main" key={step}>
@@ -33,11 +35,11 @@ export default function App() {
             />
           )}
           {step === "results" && scan && (
-            <ResultsPage scan={scan} onBack={() => setStep("view")} />
+            <ResultsPage scan={scan} result={result} onResult={setResult} onBack={() => setStep("view")} />
           )}
         </main>
       </div>
-      <footer className="foot">AI-Powered 3D Medical Image Reconstruction and Disease Analysis</footer>
+      <footer className="foot">AI-Powered 3D Medical Image Reconstruction and Disease Analysis · Research and education tool, not for medical use</footer>
     </div>
   );
 }

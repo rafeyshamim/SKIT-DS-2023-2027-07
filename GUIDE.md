@@ -1,4 +1,6 @@
-# MedVision 3D CT Diagnostic System Guide
+# MedVision 3D CT System Guide
+
+> **Research and education tool, not for medical use.** It is not tested or approved for patients, and its output is not a diagnosis.
 
 Welcome to the **AI-Powered 3D Medical Image Reconstruction and Disease Analysis System**. This guide explains how to install, configure, and use all the components integrated in this project.
 
@@ -6,8 +8,8 @@ Welcome to the **AI-Powered 3D Medical Image Reconstruction and Disease Analysis
 
 The project consists of three main components seamlessly integrated:
 1. **Core AI Pipeline (`src/` & `main.py`)**: Handles data preprocessing, 3D CNN model training, 3D volume reconstruction, and evaluation.
-2. **Backend API (`backend/`)**: A FastAPI-based robust enterprise-level backend with dual-database architecture (PostgreSQL and MongoDB) for API serving, DICOM management, and model inference.
-3. **Frontend Application (`app.py`)**: A Streamlit interactive web interface for clinicians to upload scans and view 3D diagnostic results.
+2. **Backend API (`backend/`)**: A FastAPI backend with dual-database architecture (PostgreSQL and MongoDB) for API serving, DICOM management, and model inference.
+3. **Frontend Application (`app.py`)**: A Streamlit interactive web interface to upload scans and view them in 3D (sample data only, not connected to the backend).
 
 ---
 
@@ -54,7 +56,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 
 ### 2. Starting the Frontend (Streamlit)
 
-The frontend provides an interactive User Interface for radiologist and clinical usage.
+The frontend provides an interactive User Interface for demonstration and teaching.
 
 **Open a new terminal (activate your venv), navigate to the project root, and run:**
 ```bash
@@ -129,5 +131,5 @@ pytest tests/ -v
 - `requirements.txt`: Unified dependency list for the entire repository.
 
 ---
-**MedVision 3D CT System** - Designed for academic and clinical research purposes. 
+**MedVision 3D CT System** - Made for research and education, not for medical use. 
 *By Team SKIT/DS/2023-2027/CSE-F-07*

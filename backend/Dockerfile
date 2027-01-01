@@ -1,4 +1,4 @@
-# Multi-stage production Dockerfile for MedVision 3D CT Diagnostic Backend
+# Multi-stage production Dockerfile for MedVision 3D CT Backend
 FROM python:3.11-slim AS builder
 
 WORKDIR /build
@@ -26,7 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Create non-root system user for HIPAA/security compliance
+# Create non-root system user (the server does not run as root)
 RUN groupadd -r medvision && useradd -r -g medvision -d /app -s /sbin/nologin medvision
 
 # Copy installed Python packages from builder

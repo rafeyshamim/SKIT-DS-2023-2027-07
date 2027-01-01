@@ -20,10 +20,10 @@ export default function Navbar({ activeTab, setActiveTab, health, currentScan })
           <div>
             <div className="brand-title">
               MedVision 3D
-              <span className="brand-tag">Clinical AI</span>
+              <span className="brand-tag">Research tool</span>
             </div>
             <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
-              Volumetric CT Diagnostic Intelligence
+              3D CT for research and education
             </div>
           </div>
         </div>

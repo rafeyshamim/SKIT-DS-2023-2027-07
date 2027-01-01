@@ -9,7 +9,7 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - PROJECT_NAME=MedVision 3D CT Diagnostic Backend
+      - PROJECT_NAME=MedVision 3D CT Backend
       - ENVIRONMENT=production
       - DEBUG=false
       - DATABASE_URL=postgresql://postgres:postgrespassword@postgres:5432/medvision_db

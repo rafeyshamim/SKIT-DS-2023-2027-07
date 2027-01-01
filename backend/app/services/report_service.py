@@ -7,7 +7,7 @@ from app.services.model_service import PLACEHOLDER_MODEL_VERSION
 
 class ReportService:
     """
-    Automated Diagnostic Clinical Report Generator.
+    Automatic report text for research and education, not a diagnosis.
     Synthesizes patient demographic information, imaging acquisition details,
     and the output of the 3D CNN into a structured text. It contains only values that were
     really computed; everything else is listed as "not measured".
@@ -19,17 +19,16 @@ class ReportService:
         scan: CTScan,
         inference_run: Optional[InferenceRun] = None,
         inference_doc: Optional[Dict[str, Any]] = None,
-        radiologist_name: str = "Dr. AI Diagnostic System, M.D."
+        radiologist_name: str = "Not reviewed by a radiologist"
     ) -> Dict[str, str]:
         
         technique = (
             "Uploaded chest CT volume. A 28 x 28 x 28 mm crop with 1 mm voxels was given to a 3D CNN. "
-            "Scanner settings are not read from the file."
+            "Tube voltage, dose and contrast agent are not read from the file."
         )
 
         clinical_history = (
-            patient.medical_history_notes or 
-            f"Patient {patient.full_name}, age evaluated for chest symptoms or lung nodule screening."
+            patient.medical_history_notes or "No clinical history was entered."
         )
 
         if inference_run and inference_run.model_version == PLACEHOLDER_MODEL_VERSION:

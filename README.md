@@ -1,6 +1,6 @@
 # AI-Powered 3D Image Reconstruction and Disease Analysis
 
-> **Final Year Project**
+> **Final Year Project · Research and education tool.** Not tested or approved for medical use. Do not use it for patients.
 
 An AI-powered system focused on **3D image reconstruction and disease analysis** using Artificial Intelligence, Machine Learning, and Computer Vision techniques. The project aims to transform medical imaging data into meaningful 3D representations and assist with AI-based analysis for identifying potential disease-related patterns.
 
@@ -232,16 +232,17 @@ pip install -r requirements.txt
 
 ## 💻 Web Application & Interactive UI (React + FastAPI)
 
-MedVision 3D includes a full-stack, end-to-end clinical interface built with **React 19 + Vite** and a high-performance **FastAPI** backend:
+MedVision 3D includes a full-stack web interface built with **React 19 + Vite** and a high-performance **FastAPI** backend:
 
 ### Architecture:
-- **Frontend**: React 19, Lucide Icons, HTML5 Canvas 2D/3D Rendering, Glassmorphic Clinical Cyberpunk Design System (`http://localhost:3000`).
+- **Frontend**: React 19, Lucide Icons, HTML5 Canvas 2D/3D Rendering, glass-style design (`http://localhost:3000`).
 - **Backend**: FastAPI, SQLAlchemy + SQLite, NoSQL Document Store, 3D CNN Inference Engine (`http://127.0.0.1:8000`).
 - **Pipeline**: Automated multiplanar slice reformatting, 3D marching cubes isosurface extraction, benign / malignant classification of one nodule crop with a trained 3D CNN, and an automatic report text.
 
 ### 🌟 4 Core End-to-End Screens:
 1. **CT Scan Ingestion & Upload (`Screen 1`)**:
-   - Supports multi-part DICOM, NIfTI (.nii, .nii.gz), ZIP slice archives, and Numpy (.npy) volumes.
+   - Reads DICOM (one file, or a ZIP of a series with or without folders), NIfTI (.nii, .nii.gz) and NumPy (.npy) volumes.
+   - A file that holds no CT volume is refused with a message. It is never replaced by made-up data.
    - Includes **Instant Demo Mode** button to create a synthetic 32-slice chest volume (computer-made, not a patient scan).
    - Patient registration & MRN tracking.
 2. **3D Multiplanar Organ & Slice Scrubber (`Screen 2`)**:
@@ -283,6 +284,8 @@ cd frontend
 npm run dev
 ```
 Open [http://localhost:3000](http://localhost:3000) in your web browser.
+
+A second, smaller frontend is in `reactfrontend/` (`npm run dev`, [http://localhost:5173](http://localhost:5173)): upload, 3D lungs and body surface, analysis. It uses the same backend. `VITE_USE_MOCK=true` in its `.env` turns on a demo without backend.
 
 **3. Run Automated End-to-End Pipeline Test:**
 ```bash

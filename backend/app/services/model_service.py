@@ -160,8 +160,16 @@ class ModelService:
 
         if metadata.get("is_synthetic"):
             warnings.insert(0,
-                "The input is a computer-made demo volume, not a patient scan. "
-                "The uploaded file (if any) could not be read as image data. The result has no meaning for a patient.")
+                "The input is a computer-made demo volume, not a patient scan. The result has no meaning for a patient.")
+
+        depth_mm = volume_hu.shape[0] * spacing[0]
+        if volume_hu.shape[0] == 1:
+            raise ValueError("The scan has only one slice. The model needs a 3D scan: upload the full series as a ZIP.")
+        if depth_mm < CROP_SIZE * CROP_SPACING_MM:
+            warnings.append(
+                f"The scan covers only {depth_mm:g} mm from top to bottom. The model needs 28 mm, so the rest was "
+                "filled with air. The result is not reliable."
+            )
 
         if nodule_centre_voxel is not None:
             centre, source = tuple(float(v) for v in nodule_centre_voxel), "given_position"
